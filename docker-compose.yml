@@ -1,0 +1,28 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: stip_backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=sqlite:///./stip_nashik.db
+      - SECRET_KEY=stip_nashik_secret_key_college_project_2026_secure_key
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OPENWEATHERMAP_API_KEY=${OPENWEATHERMAP_API_KEY:-}
+    volumes:
+      - ./backend/stip_nashik.db:/app/stip_nashik.db
+      - ./data:/app/data
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: stip_frontend
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend

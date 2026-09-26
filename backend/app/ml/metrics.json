@@ -1,0 +1,20 @@
+{
+  "records_trained": 6825,
+  "mae": 1026.14,
+  "r2_score": 0.8883,
+  "top_features": {
+    "dest_trimbakeshwar": 0.2813,
+    "month": 0.2021,
+    "is_holiday": 0.1495,
+    "dest_sula-vineyards": 0.0736,
+    "day_of_week": 0.0722,
+    "festival_flag": 0.0595,
+    "dest_panchavati": 0.033,
+    "dest_ramkund": 0.0268,
+    "dest_coin-museum": 0.0232,
+    "dest_gargoti-museum": 0.0214
+  },
+  "last_trained_at": "2026-09-26T10:19:05.374486",
+  "status": "Trained and Active",
+  "model_type": "RandomForestRegressor"
+}
