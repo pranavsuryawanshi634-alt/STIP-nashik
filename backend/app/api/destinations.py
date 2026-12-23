@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.database.session import get_db
 from app.models.entities import Destination, Favorite, User
-from app.schemas.domain import DestinationOut, DestinationBase
+from app.schemas.domain import DestinationOut
 from app.api.deps import get_current_user_optional, get_current_user
 
 router = APIRouter(prefix="/destinations", tags=["Destinations"])
@@ -26,7 +26,13 @@ def list_destinations(
 
     if search:
         s_term = f"%{search.strip()}%"
-        query = query.filter((Destination.name.ilike(s_term)) | (Destination.description.ilike(s_term)))
+        query = query.filter(
+            (Destination.name.ilike(s_term))
+            | (Destination.description.ilike(s_term))
+            | (Destination.locality.ilike(s_term))
+            | (Destination.category.ilike(s_term))
+            | (Destination.subcategory.ilike(s_term))
+        )
 
     destinations = query.all()
 

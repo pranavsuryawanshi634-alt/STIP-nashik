@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { X, Lock, Mail, User, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { X, Lock, Mail, User, ShieldCheck } from 'lucide-react';
 
 export const AuthModal: React.FC = () => {
   const { authModalOpen, authModalMode, closeAuthModal, login, register } = useAuth();
@@ -12,22 +12,38 @@ export const AuthModal: React.FC = () => {
   const [loading, setLoading] = useState(false);
 
   // Sync mode when modal opens
-  React.useEffect(() => {
+  useEffect(() => {
     setIsLogin(authModalMode === 'login');
     setError(null);
   }, [authModalMode, authModalOpen]);
+
+  // Close on Escape key
+  useEffect(() => {
+    if (!authModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeAuthModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authModalOpen, closeAuthModal]);
 
   if (!authModalOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (!isLogin && password.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      return;
+    }
+
     setLoading(true);
     try {
       if (isLogin) {
-        await login(email, password);
+        await login(email.trim(), password);
       } else {
-        await register(email, password, fullName);
+        await register(email.trim(), password, fullName.trim());
       }
     } catch (err: any) {
       setError(err.message || 'Operation failed');
@@ -46,15 +62,21 @@ export const AuthModal: React.FC = () => {
       setPassword('Tourist@Nashik2026');
       setIsLogin(true);
     }
+    setError(null);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-fade-in">
+    <div
+      onClick={(e) => { if (e.target === e.currentTarget) closeAuthModal(); }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-fade-in"
+    >
       <div className="relative w-full max-w-md p-6 bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden">
         {/* Top saffron accent bar */}
         <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-500 via-teal-500 to-indigo-600" />
 
         <button
+          type="button"
+          aria-label="Close modal"
           onClick={closeAuthModal}
           className="absolute top-4 right-4 p-1.5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
         >
@@ -75,8 +97,8 @@ export const AuthModal: React.FC = () => {
 
         {/* Demo Account Quick-Fill Buttons */}
         <div className="mb-5 p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-            One-Click Demo Credentials:
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+            Local Demo Credentials (Disable in Production):
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -91,7 +113,7 @@ export const AuthModal: React.FC = () => {
               onClick={() => handleFillDemo('admin')}
               className="py-1.5 px-3 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-900 text-amber-400 transition-all shadow-sm flex items-center justify-center gap-1"
             >
-              <ShieldCheck size={14} /> Admin Access
+              <ShieldCheck size={14} /> Admin Demo
             </button>
           </div>
         </div>
@@ -111,6 +133,7 @@ export const AuthModal: React.FC = () => {
                 <input
                   type="text"
                   required
+                  minLength={2}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="e.g. Pooja Sharma"
@@ -142,9 +165,10 @@ export const AuthModal: React.FC = () => {
               <input
                 type="password"
                 required
+                minLength={isLogin ? 1 : 6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
+                placeholder={isLogin ? '••••••••' : 'Minimum 6 characters'}
                 className="w-full pl-10 pr-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
               />
             </div>

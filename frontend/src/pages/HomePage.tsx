@@ -3,31 +3,43 @@ import {
   Sparkles, Compass, MapPin, Users, Calendar, ArrowRight, Shield,
   Clock, Sun, Star, ExternalLink, Heart, ChevronRight, TrendingUp
 } from 'lucide-react';
-import { Destination, CrowdDestinationStatus } from '../types';
-import { apiGetDestinations, apiGetCrowdDestinations, apiToggleFavorite } from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import { Destination, CrowdDestinationStatus, PlannerPreset } from '../types';
+import { apiGetDestinations, apiGetCrowdDestinations, apiGetCrowdMetrics } from '../services/api';
 
 interface HomePageProps {
   setActiveTab: (t: string) => void;
   onSelectDestination?: (d: Destination) => void;
+  onSearch?: (query: string) => void;
+  onViewOnMap?: (destinationId: string) => void;
+  onOpenPlannerWithPreset?: (preset: PlannerPreset) => void;
 }
 
-export const HomePage: React.FC<HomePageProps> = ({ setActiveTab, onSelectDestination }) => {
-  const { user, openAuthModal } = useAuth();
+export const HomePage: React.FC<HomePageProps> = ({
+  setActiveTab,
+  onSelectDestination,
+  onSearch,
+  onViewOnMap,
+  onOpenPlannerWithPreset
+}) => {
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [crowdStatuses, setCrowdStatuses] = useState<Record<string, CrowdDestinationStatus>>({});
   const [searchQuery, setSearchQuery] = useState('');
+  const [r2Label, setR2Label] = useState<string>('—');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
       apiGetDestinations(),
-      apiGetCrowdDestinations()
-    ]).then(([dests, crowds]) => {
+      apiGetCrowdDestinations(),
+      apiGetCrowdMetrics().catch(() => null),
+    ]).then(([dests, crowds, metrics]) => {
       setDestinations(dests);
       const cMap: Record<string, CrowdDestinationStatus> = {};
       crowds.forEach(c => { cMap[c.destination_id] = c; });
       setCrowdStatuses(cMap);
+      if (metrics && typeof metrics.r2_score === 'number') {
+        setR2Label(`${(metrics.r2_score * 100).toFixed(1)}%`);
+      }
     }).catch(err => {
       console.error("Home loading error:", err);
     }).finally(() => {
@@ -37,7 +49,9 @@ export const HomePage: React.FC<HomePageProps> = ({ setActiveTab, onSelectDestin
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchQuery.trim()) {
+    if (onSearch) {
+      onSearch(searchQuery.trim());
+    } else {
       setActiveTab('explore');
     }
   };
@@ -125,19 +139,19 @@ export const HomePage: React.FC<HomePageProps> = ({ setActiveTab, onSelectDestin
               className="py-3 px-6 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-sm transition-all flex items-center gap-2 backdrop-blur-md"
             >
               <Users size={17} className="text-teal-400" />
-              <span>Check Live Crowd Levels</span>
+              <span>Check Crowd Forecast</span>
             </button>
           </div>
 
           {/* Key Metric Highlights */}
           <div className="pt-8 grid grid-cols-2 sm:grid-cols-4 gap-4 max-w-3xl mx-auto border-t border-white/10 text-left">
             <div>
-              <p className="text-2xl font-extrabold text-amber-400">15+</p>
-              <p className="text-xs text-slate-400">Verified Attractions</p>
+              <p className="text-2xl font-extrabold text-amber-400">{destinations.length > 0 ? destinations.length : '15'}+</p>
+              <p className="text-xs text-slate-400">Listed Attractions</p>
             </div>
             <div>
-              <p className="text-2xl font-extrabold text-teal-400">88.8%</p>
-              <p className="text-xs text-slate-400">ML Forecast R² Score</p>
+              <p className="text-2xl font-extrabold text-teal-400">{r2Label}</p>
+              <p className="text-xs text-slate-400">ML R² (Synthetic Data)</p>
             </div>
             <div>
               <p className="text-2xl font-extrabold text-indigo-400">2,500+</p>
@@ -232,7 +246,7 @@ export const HomePage: React.FC<HomePageProps> = ({ setActiveTab, onSelectDestin
 
                   <div className="pt-2 flex items-center justify-between gap-2">
                     <button
-                      onClick={() => setActiveTab('map')}
+                      onClick={() => onViewOnMap ? onViewOnMap(dest.id) : setActiveTab('map')}
                       className="flex-1 py-2 px-3 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-teal-50 hover:text-teal-700 text-slate-700 transition-colors flex items-center justify-center gap-1"
                     >
                       <MapPin size={13} /> View on Map
@@ -333,7 +347,9 @@ export const HomePage: React.FC<HomePageProps> = ({ setActiveTab, onSelectDestin
               </div>
             </div>
             <button
-              onClick={() => setActiveTab('planner')}
+              onClick={() => onOpenPlannerWithPreset
+                ? onOpenPlannerWithPreset({ num_days: 1, total_budget: 2500, num_travelers: 2, interests: ['temples', 'history'], pace: 'balanced' })
+                : setActiveTab('planner')}
               className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-teal-700 text-white font-medium text-xs transition-colors flex items-center justify-center gap-1.5"
             >
               <span>Customize This Tour</span>
@@ -356,7 +372,9 @@ export const HomePage: React.FC<HomePageProps> = ({ setActiveTab, onSelectDestin
               </div>
             </div>
             <button
-              onClick={() => setActiveTab('planner')}
+              onClick={() => onOpenPlannerWithPreset
+                ? onOpenPlannerWithPreset({ num_days: 2, total_budget: 7500, num_travelers: 2, interests: ['wine', 'history', 'food'], pace: 'balanced' })
+                : setActiveTab('planner')}
               className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-teal-700 text-white font-medium text-xs transition-colors flex items-center justify-center gap-1.5"
             >
               <span>Customize This Tour</span>
@@ -379,7 +397,9 @@ export const HomePage: React.FC<HomePageProps> = ({ setActiveTab, onSelectDestin
               </div>
             </div>
             <button
-              onClick={() => setActiveTab('planner')}
+              onClick={() => onOpenPlannerWithPreset
+                ? onOpenPlannerWithPreset({ num_days: 3, total_budget: 12000, num_travelers: 4, interests: ['adventure', 'nature', 'family', 'food'], pace: 'packed' })
+                : setActiveTab('planner')}
               className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-teal-700 text-white font-medium text-xs transition-colors flex items-center justify-center gap-1.5"
             >
               <span>Customize This Tour</span>

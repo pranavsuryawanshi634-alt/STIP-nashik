@@ -1,18 +1,26 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  Sparkles, Calendar, Users, DollarSign, Compass, Clock, MapPin,
-  Car, Shield, CheckCircle2, Save, Printer, RefreshCw, ChevronRight,
-  Utensils, AlertCircle, ArrowRight, Share2, Layers
+  Sparkles, Calendar, Users, MapPin,
+  Car, Shield, Save, Printer, RefreshCw,
+  AlertCircle
 } from 'lucide-react';
-import { Itinerary, ItineraryRequest, ItineraryItem } from '../types';
+import { Itinerary, ItineraryRequest, PlannerPreset } from '../types';
 import { apiGenerateItinerary, apiSaveItinerary } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
 interface TripPlannerPageProps {
   setActiveTab: (t: string) => void;
+  preset?: PlannerPreset | null;
+  onPresetApplied?: () => void;
+  onViewOnMap?: (destinationId?: string) => void;
 }
 
-export const TripPlannerPage: React.FC<TripPlannerPageProps> = ({ setActiveTab }) => {
+export const TripPlannerPage: React.FC<TripPlannerPageProps> = ({
+  setActiveTab,
+  preset,
+  onPresetApplied,
+  onViewOnMap
+}) => {
   const { user, openAuthModal } = useAuth();
 
   // Form State
@@ -33,10 +41,22 @@ export const TripPlannerPage: React.FC<TripPlannerPageProps> = ({ setActiveTab }
 
   // Generation & Result State
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [itinerary, setItinerary] = useState<Itinerary | null>(null);
   const [activeDay, setActiveDay] = useState(1);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Apply tour blueprint presets passed from HomePage
+  useEffect(() => {
+    if (!preset) return;
+    if (preset.num_days) setNumDays(preset.num_days);
+    if (preset.total_budget) setTotalBudget(preset.total_budget);
+    if (preset.num_travelers) setNumTravelers(preset.num_travelers);
+    if (preset.interests && preset.interests.length > 0) setSelectedInterests(preset.interests);
+    if (preset.pace) setPace(preset.pace);
+    if (onPresetApplied) onPresetApplied();
+  }, [preset]);
 
   const interestOptions = [
     { id: 'temples', label: 'Temples & Spiritual', icon: '🔱' },
@@ -98,17 +118,21 @@ export const TripPlannerPage: React.FC<TripPlannerPageProps> = ({ setActiveTab }
   };
 
   const handleSave = async () => {
-    if (!itinerary) return;
+    if (!itinerary || saveSuccess || saving) return;
     if (!user) {
       openAuthModal('login');
       return;
     }
+    setSaving(true);
+    setError(null);
     try {
-      await apiSaveItinerary(itinerary);
+      const saved = await apiSaveItinerary(itinerary);
+      setItinerary(saved);
       setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 4000);
     } catch (err: any) {
       setError(err.message || 'Failed to save itinerary');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -357,10 +381,11 @@ export const TripPlannerPage: React.FC<TripPlannerPageProps> = ({ setActiveTab }
                 <div className="flex flex-wrap items-center gap-2 no-print">
                   <button
                     onClick={handleSave}
-                    className="py-2 px-3.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
+                    disabled={saveSuccess || saving}
+                    className="py-2 px-3.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-70"
                   >
                     <Save size={14} />
-                    <span>{saveSuccess ? 'Saved to Profile!' : 'Save Trip'}</span>
+                    <span>{saving ? 'Saving...' : (saveSuccess ? 'Saved to Profile!' : 'Save Trip')}</span>
                   </button>
                   <button
                     onClick={handlePrint}
@@ -370,7 +395,10 @@ export const TripPlannerPage: React.FC<TripPlannerPageProps> = ({ setActiveTab }
                     <span>Print / PDF</span>
                   </button>
                   <button
-                    onClick={() => setActiveTab('map')}
+                    onClick={() => {
+                      const firstDestId = itinerary.items.find(i => i.destination_id)?.destination_id;
+                      if (onViewOnMap) { onViewOnMap(firstDestId); } else { setActiveTab('map'); }
+                    }}
                     className="py-2 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors border border-slate-700"
                   >
                     <MapPin size={14} />

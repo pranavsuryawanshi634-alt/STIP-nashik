@@ -1,14 +1,43 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
-  MapPin, Compass, Navigation, Search, Filter, Layers,
-  Clock, Star, ExternalLink, X, Crosshair, Route, Check
+  MapPin, Navigation, Search,
+  X, Crosshair, Route, Check
 } from 'lucide-react';
 import { Destination, CrowdDestinationStatus } from '../types';
 import { apiGetDestinations, apiGetCrowdDestinations } from '../services/api';
 import { haversineDistance } from '../utils/geo';
 
-export const InteractiveMapPage: React.FC = () => {
+interface InteractiveMapPageProps {
+  focusDestinationId?: string | null;
+  onClearFocus?: () => void;
+}
+
+const escapeHtml = (value: string | undefined | null): string => {
+  if (!value) return '';
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
+const safeImageUrl = (url: string | undefined | null): string => {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://') || trimmed.startsWith('/')) {
+    return escapeHtml(trimmed);
+  }
+  return '';
+};
+
+const NASHIK_CENTER: [number, number] = [19.9975, 73.7898];
+
+export const InteractiveMapPage: React.FC<InteractiveMapPageProps> = ({
+  focusDestinationId,
+  onClearFocus
+}) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Record<string, L.Marker>>({});
@@ -22,11 +51,8 @@ export const InteractiveMapPage: React.FC = () => {
   const [selectedDest, setSelectedDest] = useState<Destination | null>(null);
   const [selectedRouteIds, setSelectedRouteIds] = useState<string[]>([]);
   const [totalRouteDistance, setTotalRouteDistance] = useState<number>(0);
-  const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
   const [locating, setLocating] = useState(false);
-
-  // Nashik City Center
-  const NASHIK_CENTER: [number, number] = [19.9975, 73.7898];
+  const [error, setError] = useState<string | null>(null);
 
   // Helper to create category-specific colored SVG icons
   const createMarkerIcon = (category: string, crowdCat?: string) => {
@@ -109,7 +135,9 @@ export const InteractiveMapPage: React.FC = () => {
       const cMap: Record<string, CrowdDestinationStatus> = {};
       crowds.forEach(c => { cMap[c.destination_id] = c; });
       setCrowdStatuses(cMap);
-    }).catch(console.error);
+    }).catch((err: any) => {
+      setError(err.message || 'Failed to load map destinations.');
+    });
   }, []);
 
   // Update Markers when destinations, activeCategory, or search change
@@ -117,13 +145,16 @@ export const InteractiveMapPage: React.FC = () => {
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    // Clear existing markers
     Object.values(markersRef.current).forEach(m => m.remove());
     markersRef.current = {};
 
     const filtered = destinations.filter(d => {
       const matchCat = activeCategory === 'All' || d.category === activeCategory;
-      const matchSearch = !searchQuery.trim() || d.name.toLowerCase().includes(searchQuery.toLowerCase()) || d.description.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchSearch =
+        !searchQuery.trim() ||
+        d.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        d.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        d.locality.toLowerCase().includes(searchQuery.toLowerCase());
       return matchCat && matchSearch;
     });
 
@@ -132,21 +163,24 @@ export const InteractiveMapPage: React.FC = () => {
       const icon = createMarkerIcon(d.category, status?.crowd_category);
       const marker = L.marker([d.latitude, d.longitude], { icon }).addTo(map);
 
-      // Popup content
+      const safeImg = safeImageUrl(d.image_url);
+      const imgBlock = safeImg
+        ? `<img src="${safeImg}" alt="${escapeHtml(d.name)}" style="width: 100%; height: 110px; object-fit: cover; border-radius: 8px; margin-bottom: 8px;" />`
+        : '';
+
       const popupHtml = `
         <div style="width: 220px; font-family: system-ui, sans-serif;">
-          <img src="${d.image_url || ''}" style="width: 100%; height: 110px; object-fit: cover; border-radius: 8px; margin-bottom: 8px;" />
-          <div style="font-weight: 700; font-size: 14px; color: #0f172a; margin-bottom: 2px;">${d.name}</div>
-          <div style="font-size: 11px; color: #64748b; margin-bottom: 6px;">${d.locality}</div>
+          ${imgBlock}
+          <div style="font-weight: 700; font-size: 14px; color: #0f172a; margin-bottom: 2px;">${escapeHtml(d.name)}</div>
+          <div style="font-size: 11px; color: #64748b; margin-bottom: 6px;">${escapeHtml(d.locality)}</div>
           <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; border-top: 1px solid #e2e8f0; padding-top: 6px;">
-            <span style="font-weight: 600; color: #0d9488;">⏱️ ${d.estimated_visit_duration_mins} mins</span>
-            <span style="font-weight: 600; color: #d97706;">${d.entry_fee}</span>
+            <span style="font-weight: 600; color: #0d9488;">⏱️ ${Number(d.estimated_visit_duration_mins) || 60} mins</span>
+            <span style="font-weight: 600; color: #d97706;">${escapeHtml(d.entry_fee)}</span>
           </div>
         </div>
       `;
 
       marker.bindPopup(popupHtml);
-
       marker.on('click', () => {
         setSelectedDest(d);
       });
@@ -154,6 +188,22 @@ export const InteractiveMapPage: React.FC = () => {
       markersRef.current[d.id] = marker;
     });
   }, [destinations, activeCategory, searchQuery, crowdStatuses]);
+
+  // Focus specific destination when navigated from another page ("View on Map")
+  useEffect(() => {
+    if (!focusDestinationId || destinations.length === 0) return;
+    const target = destinations.find(d => d.id === focusDestinationId);
+    const map = mapInstanceRef.current;
+    if (target && map) {
+      setActiveCategory('All');
+      setSearchQuery('');
+      setSelectedDest(target);
+      map.setView([target.latitude, target.longitude], 14, { animate: true });
+      const marker = markersRef.current[target.id];
+      if (marker) marker.openPopup();
+    }
+    if (onClearFocus) onClearFocus();
+  }, [focusDestinationId, destinations]);
 
   // Route Polyline Drawing
   useEffect(() => {
@@ -185,7 +235,6 @@ export const InteractiveMapPage: React.FC = () => {
 
     routePolylineRef.current = polyline;
 
-    // Calculate total route distance
     let distKm = 0;
     for (let i = 0; i < routeDests.length - 1; i++) {
       distKm += haversineDistance(
@@ -195,28 +244,37 @@ export const InteractiveMapPage: React.FC = () => {
     }
     setTotalRouteDistance(Math.round(distKm * 10) / 10);
 
-    // Fit map bounds to route
     map.fitBounds(polyline.getBounds(), { padding: [50, 50] });
   }, [selectedRouteIds, destinations]);
 
-  // Toggle route inclusion
   const toggleRouteSelection = (dId: string) => {
     setSelectedRouteIds(prev =>
       prev.includes(dId) ? prev.filter(id => id !== dId) : [...prev, dId]
     );
   };
 
+  const buildGoogleMapsRouteUrl = (): string | null => {
+    const routeDests = selectedRouteIds
+      .map(id => destinations.find(d => d.id === id))
+      .filter((d): d is Destination => Boolean(d));
+    if (routeDests.length < 2) return null;
+    const origin = `${routeDests[0].latitude},${routeDests[0].longitude}`;
+    const dest = `${routeDests[routeDests.length - 1].latitude},${routeDests[routeDests.length - 1].longitude}`;
+    const waypoints = routeDests.slice(1, -1).map(d => `${d.latitude},${d.longitude}`).join('|');
+    return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}${waypoints ? `&waypoints=${encodeURIComponent(waypoints)}` : ''}`;
+  };
+
   // User Geolocation
   const handleLocateMe = () => {
     if (!navigator.geolocation) {
-      alert("Geolocation is not supported by your browser");
+      setError("Geolocation is not supported by your browser.");
       return;
     }
     setLocating(true);
+    setError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const { latitude, longitude } = pos.coords;
-        setUserLocation([latitude, longitude]);
         setLocating(false);
 
         const map = mapInstanceRef.current;
@@ -239,21 +297,29 @@ export const InteractiveMapPage: React.FC = () => {
       },
       (err) => {
         setLocating(false);
-        alert(`Location permission denied or unavailable: ${err.message}`);
+        setError(`Location unavailable: ${err.message}`);
       }
     );
   };
 
   const categories = ['All', 'Religious', 'Nature', 'Heritage', 'Adventure', 'Culture'];
+  const multiRouteUrl = buildGoogleMapsRouteUrl();
 
   return (
     <div className="relative w-full h-[calc(100vh-105px)] flex overflow-hidden">
       {/* MAP CANVAS CONTAINER */}
       <div ref={mapContainerRef} className="w-full h-full z-0" />
 
+      {/* Error Toast */}
+      {error && (
+        <div className="absolute top-28 left-4 z-30 max-w-sm bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center justify-between gap-2">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} className="font-bold">×</button>
+        </div>
+      )}
+
       {/* FLOATING TOP FILTER & SEARCH BAR OVER MAP */}
       <div className="absolute top-4 left-4 right-4 sm:right-auto sm:max-w-xl z-20 space-y-2 pointer-events-none">
-        {/* Search */}
         <div className="pointer-events-auto bg-white/95 backdrop-blur-md p-1.5 rounded-2xl shadow-xl border border-slate-200/80 flex items-center gap-2">
           <Search size={18} className="text-slate-400 ml-2.5 shrink-0" />
           <input
@@ -270,7 +336,6 @@ export const InteractiveMapPage: React.FC = () => {
           )}
         </div>
 
-        {/* Category Pills */}
         <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
           {categories.map((cat) => (
             <button
@@ -299,14 +364,15 @@ export const InteractiveMapPage: React.FC = () => {
           <Crosshair size={20} className={locating ? 'animate-spin text-teal-600' : 'text-slate-700'} />
         </button>
 
-        {/* Route Drawer Toggle */}
         <button
           onClick={() => {
             if (selectedRouteIds.length === 0 && destinations.length >= 2) {
               setSelectedRouteIds([destinations[0].id, destinations[1].id]);
+            } else {
+              setSelectedRouteIds([]);
             }
           }}
-          title="Plan multi-stop route"
+          title="Toggle multi-stop route planner"
           className={`p-3 rounded-2xl shadow-lg border transition-all flex items-center justify-center ${
             selectedRouteIds.length > 0
               ? 'bg-teal-600 text-white border-teal-500'
@@ -336,7 +402,7 @@ export const InteractiveMapPage: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400">Total Route Distance:</span>
+            <span className="text-slate-400">Straight-line Route Distance:</span>
             <span className="text-base font-extrabold text-amber-400">{totalRouteDistance} km</span>
           </div>
 
@@ -359,6 +425,17 @@ export const InteractiveMapPage: React.FC = () => {
               );
             })}
           </div>
+
+          {multiRouteUrl && (
+            <a
+              href={multiRouteUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="w-full py-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Navigation size={13} /> Open Multi-Stop Route in Google Maps
+            </a>
+          )}
         </div>
       )}
 
@@ -366,15 +443,15 @@ export const InteractiveMapPage: React.FC = () => {
       {selectedDest && (
         <div className="absolute top-0 right-0 bottom-0 w-full sm:w-96 z-30 bg-white shadow-2xl border-l border-slate-200 overflow-y-auto flex flex-col justify-between animate-fade-in">
           <div>
-            {/* Header Image */}
             <div className="relative h-48 bg-slate-900">
               <img
-                src={selectedDest.image_url || ''}
+                src={selectedDest.image_url || 'https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=800&q=80'}
                 alt={selectedDest.name}
                 className="w-full h-full object-cover"
               />
               <button
                 onClick={() => setSelectedDest(null)}
+                aria-label="Close destination panel"
                 className="absolute top-3 right-3 p-1.5 rounded-full bg-slate-950/60 hover:bg-slate-950 text-white backdrop-blur-md"
               >
                 <X size={18} />
@@ -384,7 +461,6 @@ export const InteractiveMapPage: React.FC = () => {
               </span>
             </div>
 
-            {/* Details */}
             <div className="p-5 space-y-4">
               <div>
                 <h3 className="text-xl font-bold text-slate-900">{selectedDest.name}</h3>
@@ -413,7 +489,7 @@ export const InteractiveMapPage: React.FC = () => {
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px]">Best Time</span>
-                  <span className="font-semibold text-slate-800">{selectedDest.best_time_to_visit.slice(0, 20)}...</span>
+                  <span className="font-semibold text-slate-800">{selectedDest.best_time_to_visit}</span>
                 </div>
               </div>
 
@@ -433,7 +509,6 @@ export const InteractiveMapPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Footer Action */}
           <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center gap-2">
             <a
               href={`https://www.google.com/maps/dir/?api=1&destination=${selectedDest.latitude},${selectedDest.longitude}`}

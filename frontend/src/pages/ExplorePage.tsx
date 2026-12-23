@@ -11,21 +11,28 @@ interface ExplorePageProps {
   setActiveTab: (t: string) => void;
   selectedDestination?: Destination | null;
   setSelectedDestination?: (d: Destination | null) => void;
+  initialSearchQuery?: string;
+  onClearInitialSearch?: () => void;
+  onViewOnMap?: (destinationId: string) => void;
 }
 
 export const ExplorePage: React.FC<ExplorePageProps> = ({
   setActiveTab,
   selectedDestination,
-  setSelectedDestination
+  setSelectedDestination,
+  initialSearchQuery,
+  onClearInitialSearch,
+  onViewOnMap
 }) => {
   const { user, openAuthModal } = useAuth();
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [crowdStatuses, setCrowdStatuses] = useState<Record<string, CrowdDestinationStatus>>({});
   const [activeCategory, setActiveCategory] = useState('All');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery || '');
   const [selectedLocality, setSelectedLocality] = useState('All');
   const [detailModalDest, setDetailModalDest] = useState<Destination | null>(selectedDestination || null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const categories = ['All', 'Religious', 'Nature', 'Heritage', 'Adventure', 'Culture'];
   const localities = [
@@ -35,21 +42,28 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     'Gangapur Road',
     'Pathardi Phata',
     'Nashik Road',
-    'Sinnar'
+    'Sinnar',
+    'Anjaneri'
   ];
 
-  const fetchDestinations = () => {
+  const fetchDestinations = (override?: { category?: string; search?: string; locality?: string }) => {
+    const cat = override?.category ?? activeCategory;
+    const sq = override?.search ?? searchQuery;
+    const loc = override?.locality ?? selectedLocality;
+
     setLoading(true);
+    setError(null);
     Promise.all([
-      apiGetDestinations(activeCategory, searchQuery, selectedLocality !== 'All' ? selectedLocality : undefined),
+      apiGetDestinations(cat, sq, loc !== 'All' ? loc : undefined),
       apiGetCrowdDestinations()
     ]).then(([dests, crowds]) => {
       setDestinations(dests);
       const cMap: Record<string, CrowdDestinationStatus> = {};
       crowds.forEach(c => { cMap[c.destination_id] = c; });
       setCrowdStatuses(cMap);
-    }).catch(err => {
-      console.error(err);
+    }).catch((err: any) => {
+      setError(err.message || 'Failed to load destinations. Please ensure the backend server is running.');
+      setDestinations([]);
     }).finally(() => {
       setLoading(false);
     });
@@ -60,14 +74,34 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   }, [activeCategory, selectedLocality]);
 
   useEffect(() => {
+    if (initialSearchQuery !== undefined && initialSearchQuery !== '') {
+      setSearchQuery(initialSearchQuery);
+      fetchDestinations({ search: initialSearchQuery });
+      if (onClearInitialSearch) onClearInitialSearch();
+    }
+  }, [initialSearchQuery]);
+
+  useEffect(() => {
     if (selectedDestination) {
       setDetailModalDest(selectedDestination);
     }
   }, [selectedDestination]);
 
+  const closeDetailModal = () => {
+    setDetailModalDest(null);
+    if (setSelectedDestination) setSelectedDestination(null);
+  };
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     fetchDestinations();
+  };
+
+  const handleResetFilters = () => {
+    setActiveCategory('All');
+    setSelectedLocality('All');
+    setSearchQuery('');
+    fetchDestinations({ category: 'All', locality: 'All', search: '' });
   };
 
   const handleToggleFav = async (e: React.MouseEvent, dId: string) => {
@@ -82,8 +116,8 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       if (detailModalDest && detailModalDest.id === dId) {
         setDetailModalDest(prev => prev ? { ...prev, is_favorite: res.is_favorite } : null);
       }
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setError(err.message || 'Could not update favorites');
     }
   };
 
@@ -170,6 +204,14 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           </div>
         </div>
 
+        {/* Error Banner */}
+        {error && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center justify-between gap-2">
+            <span>{error}</span>
+            <button onClick={() => setError(null)} className="text-rose-500 hover:text-rose-700 font-bold">Dismiss</button>
+          </div>
+        )}
+
         {/* Destination Cards Grid */}
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -183,7 +225,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
             <h3 className="text-lg font-bold text-slate-700">No destinations found</h3>
             <p className="text-xs text-slate-400">Try adjusting your search terms or category filters.</p>
             <button
-              onClick={() => { setActiveCategory('All'); setSelectedLocality('All'); setSearchQuery(''); }}
+              onClick={handleResetFilters}
               className="py-2 px-4 rounded-xl bg-teal-50 text-teal-700 font-semibold text-xs hover:bg-teal-100 transition-colors"
             >
               Reset Filters
@@ -261,7 +303,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        setActiveTab('map');
+                        if (onViewOnMap) { onViewOnMap(dest.id); } else { setActiveTab('map'); }
                       }}
                       className="flex-1 py-2 px-3 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-teal-50 hover:text-teal-700 text-slate-700 transition-colors flex items-center justify-center gap-1"
                     >
@@ -297,10 +339,18 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
 
                 <button
-                  onClick={() => setDetailModalDest(null)}
+                  onClick={closeDetailModal}
+                  aria-label="Close details"
                   className="absolute top-4 right-4 p-2 rounded-full bg-slate-950/50 hover:bg-slate-950/80 text-white backdrop-blur-md transition-colors"
                 >
                   <X size={20} />
+                </button>
+                <button
+                  onClick={(e) => handleToggleFav(e, detailModalDest.id)}
+                  aria-label="Toggle favorite"
+                  className="absolute top-4 right-16 p-2 rounded-full bg-white/85 hover:bg-white text-slate-700 hover:text-rose-500 backdrop-blur-md transition-colors"
+                >
+                  <Heart size={18} className={detailModalDest.is_favorite ? 'fill-rose-500 text-rose-500' : ''} />
                 </button>
 
                 <div className="absolute bottom-4 left-6 right-6 text-white space-y-1">
@@ -400,8 +450,9 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
 
                   <button
                     onClick={() => {
-                      setDetailModalDest(null);
-                      setActiveTab('map');
+                      const dId = detailModalDest.id;
+                      closeDetailModal();
+                      if (onViewOnMap) { onViewOnMap(dId); } else { setActiveTab('map'); }
                     }}
                     className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors"
                   >

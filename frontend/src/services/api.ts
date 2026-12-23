@@ -1,7 +1,7 @@
 import {
   Destination, Business, ItineraryRequest, Itinerary,
   CrowdPrediction, CrowdTrend, CrowdDestinationStatus,
-  WeatherInfo, User, AdminStats
+  WeatherInfo, User, AdminStats, CrowdModelMetrics, DestinationPayload
 } from '../types';
 
 const API_BASE = '/api';
@@ -30,6 +30,26 @@ const getHeaders = (extraHeaders: Record<string, string> = {}) => {
   return headers;
 };
 
+const parseApiError = async (res: Response, fallback: string): Promise<string> => {
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === 'string') return body.detail;
+    if (Array.isArray(body?.detail)) {
+      return body.detail.map((e: any) => `${(e.loc || []).slice(-1)[0] || 'field'}: ${e.msg}`).join('; ');
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+// --- HEALTH ---
+export const apiGetHealth = async (): Promise<{ status: string; services: Record<string, string> }> => {
+  const res = await fetch(`${API_BASE}/health`);
+  if (!res.ok) throw new Error('API unreachable');
+  return res.json();
+};
+
 // --- AUTH SERVICES ---
 export const apiLogin = async (email: string, password: string): Promise<{ access_token: string; user: User }> => {
   const res = await fetch(`${API_BASE}/auth/login`, {
@@ -38,8 +58,7 @@ export const apiLogin = async (email: string, password: string): Promise<{ acces
     body: JSON.stringify({ email, password }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: 'Login failed' }));
-    throw new Error(err.detail || 'Login failed');
+    throw new Error(await parseApiError(res, 'Login failed'));
   }
   return res.json();
 };
@@ -51,8 +70,7 @@ export const apiRegister = async (email: string, password: string, full_name: st
     body: JSON.stringify({ email, password, full_name }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: 'Registration failed' }));
-    throw new Error(err.detail || 'Registration failed');
+    throw new Error(await parseApiError(res, 'Registration failed'));
   }
   return res.json();
 };
@@ -77,7 +95,7 @@ export const apiGetDestinations = async (category?: string, search?: string, loc
   const res = await fetch(`${API_BASE}/destinations?${params.toString()}`, {
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to fetch destinations');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch destinations'));
   return res.json();
 };
 
@@ -85,7 +103,7 @@ export const apiGetDestinationById = async (id: string): Promise<Destination> =>
   const res = await fetch(`${API_BASE}/destinations/${id}`, {
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error(`Destination ${id} not found`);
+  if (!res.ok) throw new Error(await parseApiError(res, `Destination ${id} not found`));
   return res.json();
 };
 
@@ -94,7 +112,7 @@ export const apiToggleFavorite = async (id: string): Promise<{ status: string; i
     method: 'POST',
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to toggle favorite');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to toggle favorite'));
   return res.json();
 };
 
@@ -102,7 +120,7 @@ export const apiGetUserFavorites = async (): Promise<Destination[]> => {
   const res = await fetch(`${API_BASE}/destinations/user/favorites`, {
     headers: getHeaders(),
   });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch favorites'));
   return res.json();
 };
 
@@ -113,7 +131,7 @@ export const apiGenerateItinerary = async (data: ItineraryRequest): Promise<Itin
     headers: getHeaders(),
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error('Failed to generate itinerary');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to generate itinerary'));
   return res.json();
 };
 
@@ -123,7 +141,7 @@ export const apiSaveItinerary = async (itinerary: Itinerary): Promise<Itinerary>
     headers: getHeaders(),
     body: JSON.stringify(itinerary),
   });
-  if (!res.ok) throw new Error('Failed to save itinerary');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to save itinerary'));
   return res.json();
 };
 
@@ -131,7 +149,7 @@ export const apiGetUserItineraries = async (): Promise<Itinerary[]> => {
   const res = await fetch(`${API_BASE}/itineraries`, {
     headers: getHeaders(),
   });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch saved itineraries'));
   return res.json();
 };
 
@@ -139,7 +157,7 @@ export const apiGetItineraryById = async (id: number): Promise<Itinerary> => {
   const res = await fetch(`${API_BASE}/itineraries/${id}`, {
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to fetch itinerary');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch itinerary'));
   return res.json();
 };
 
@@ -148,7 +166,7 @@ export const apiDeleteItinerary = async (id: number): Promise<void> => {
     method: 'DELETE',
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to delete itinerary');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to delete itinerary'));
 };
 
 // --- CROWD PREDICTION ---
@@ -158,18 +176,27 @@ export const apiPredictCrowd = async (destination_id: string, target_date: strin
     headers: getHeaders(),
     body: JSON.stringify({ destination_id, target_date, weather_condition }),
   });
-  if (!res.ok) throw new Error('Failed to predict crowd');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to predict crowd'));
   return res.json();
 };
 
-export const apiGetCrowdTrends = async (destination_id: string, start_date?: string, days: number = 7): Promise<CrowdTrend[]> => {
-  const params = new URLSearchParams({ destination_id, days: days.toString() });
+export const apiGetCrowdTrends = async (
+  destination_id: string,
+  start_date?: string,
+  days: number = 7,
+  weather_condition: string = 'Pleasant'
+): Promise<CrowdTrend[]> => {
+  const params = new URLSearchParams({
+    destination_id,
+    days: days.toString(),
+    weather_condition,
+  });
   if (start_date) params.append('start_date', start_date);
 
   const res = await fetch(`${API_BASE}/crowd/trends?${params.toString()}`, {
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to fetch crowd trends');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch crowd trends'));
   return res.json();
 };
 
@@ -180,7 +207,15 @@ export const apiGetCrowdDestinations = async (date?: string): Promise<CrowdDesti
   const res = await fetch(`${API_BASE}/crowd/destinations?${params.toString()}`, {
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to fetch destinations crowd');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch destinations crowd'));
+  return res.json();
+};
+
+export const apiGetCrowdMetrics = async (): Promise<CrowdModelMetrics> => {
+  const res = await fetch(`${API_BASE}/crowd/metrics`, {
+    headers: getHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch model metrics'));
   return res.json();
 };
 
@@ -202,7 +237,7 @@ export const apiGetBusinesses = async (
   const res = await fetch(`${API_BASE}/businesses?${params.toString()}`, {
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to fetch businesses');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch businesses'));
   return res.json();
 };
 
@@ -213,7 +248,7 @@ export const apiSendChatMessage = async (message: string, history: Array<{ role:
     headers: getHeaders(),
     body: JSON.stringify({ message, history }),
   });
-  if (!res.ok) throw new Error('Failed to communicate with travel assistant');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to communicate with travel assistant'));
   return res.json();
 };
 
@@ -222,7 +257,7 @@ export const apiGetCurrentWeather = async (): Promise<WeatherInfo> => {
   const res = await fetch(`${API_BASE}/weather/current`, {
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to fetch weather');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to fetch weather'));
   return res.json();
 };
 
@@ -231,7 +266,7 @@ export const apiGetAdminDashboard = async (): Promise<AdminStats> => {
   const res = await fetch(`${API_BASE}/admin/dashboard`, {
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to load admin dashboard');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to load admin dashboard'));
   return res.json();
 };
 
@@ -249,8 +284,7 @@ export const apiUploadDataset = async (file: File): Promise<any> => {
     body: formData,
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: 'Upload failed' }));
-    throw new Error(err.detail || 'Failed to upload dataset');
+    throw new Error(await parseApiError(res, 'Failed to upload dataset'));
   }
   return res.json();
 };
@@ -260,14 +294,34 @@ export const apiRetrainModel = async (): Promise<any> => {
     method: 'POST',
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Retrain failed');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Retrain failed'));
+  return res.json();
+};
+
+export const apiCreateDestination = async (payload: DestinationPayload): Promise<Destination> => {
+  const res = await fetch(`${API_BASE}/admin/destinations`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to create destination'));
+  return res.json();
+};
+
+export const apiUpdateDestination = async (id: string, payload: Omit<DestinationPayload, 'id'>): Promise<Destination> => {
+  const res = await fetch(`${API_BASE}/admin/destinations/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to update destination'));
   return res.json();
 };
 
 export const apiDeleteDestination = async (id: string): Promise<void> => {
-  const res = await fetch(`${API_BASE}/admin/destinations/${id}`, {
+  const res = await fetch(`${API_BASE}/admin/destinations/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to delete destination');
+  if (!res.ok) throw new Error(await parseApiError(res, 'Failed to delete destination'));
 };

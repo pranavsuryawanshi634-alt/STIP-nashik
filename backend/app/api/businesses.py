@@ -31,7 +31,11 @@ def list_businesses(
     if search:
         s = f"%{search.strip()}%"
         query = query.filter(
-            (Business.name.ilike(s)) | (Business.cuisine.ilike(s)) | (Business.description.ilike(s))
+            (Business.name.ilike(s))
+            | (Business.cuisine.ilike(s))
+            | (Business.description.ilike(s))
+            | (Business.area.ilike(s))
+            | (Business.category.ilike(s))
         )
 
     businesses = query.all()
@@ -40,8 +44,9 @@ def list_businesses(
     ref_lat, ref_lon = None, None
     if destination_id:
         dest = db.query(Destination).filter(Destination.id == destination_id).first()
-        if dest:
-            ref_lat, ref_lon = dest.latitude, dest.longitude
+        if not dest:
+            raise HTTPException(status_code=404, detail=f"Destination '{destination_id}' not found")
+        ref_lat, ref_lon = dest.latitude, dest.longitude
 
     results = []
     for b in businesses:

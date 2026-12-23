@@ -151,6 +151,46 @@ export interface AuthState {
   token: string | null;
 }
 
+export interface CrowdModelMetrics {
+  records_trained: number;
+  mae: number;
+  r2_score: number;
+  top_features: Record<string, number>;
+  status: string;
+  last_trained_at: string;
+  model_type?: string;
+  data_source?: string;
+}
+
+export interface DestinationPayload {
+  id: string;
+  name: string;
+  category: string;
+  subcategory?: string;
+  description: string;
+  latitude: number;
+  longitude: number;
+  address: string;
+  locality: string;
+  opening_hours: string;
+  entry_fee: string;
+  estimated_visit_duration_mins: number;
+  best_time_to_visit: string;
+  accessibility_info: string;
+  official_website?: string;
+  image_url?: string;
+  tags: string[];
+  is_verified: boolean;
+}
+
+export interface PlannerPreset {
+  num_days?: number;
+  total_budget?: number;
+  num_travelers?: number;
+  interests?: string[];
+  pace?: string;
+}
+
 export interface AdminStats {
   total_users: number;
   total_destinations: number;
@@ -161,13 +201,6 @@ export interface AdminStats {
     destination_name: string;
     selection_count: number;
   }>;
-  model_status: {
-    records_trained: number;
-    mae: number;
-    r2_score: number;
-    top_features: Record<string, number>;
-    status: string;
-    last_trained_at: string;
-  };
+  model_status: CrowdModelMetrics;
   system_health: Record<string, string>;
 }

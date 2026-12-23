@@ -7,24 +7,33 @@ import { useAuth } from '../context/AuthContext';
 import { Itinerary, Destination } from '../types';
 import { apiGetUserItineraries, apiGetUserFavorites, apiDeleteItinerary, apiToggleFavorite } from '../services/api';
 
-export const UserDashboardPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ setActiveTab }) => {
+interface UserDashboardPageProps {
+  setActiveTab: (t: string) => void;
+  onViewOnMap?: (destinationId: string) => void;
+}
+
+export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({ setActiveTab, onViewOnMap }) => {
   const { user, openAuthModal } = useAuth();
   const [itineraries, setItineraries] = useState<Itinerary[]>([]);
   const [favorites, setFavorites] = useState<Destination[]>([]);
   const [activeTabSub, setActiveTabSub] = useState<'itineraries' | 'favorites'>('itineraries');
   const [expandedItinId, setExpandedItinId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadUserData = () => {
     if (!user) return;
     setLoading(true);
+    setError(null);
     Promise.all([
       apiGetUserItineraries(),
       apiGetUserFavorites()
     ]).then(([itins, favs]) => {
       setItineraries(itins);
       setFavorites(favs);
-    }).catch(console.error).finally(() => setLoading(false));
+    }).catch((err: any) => {
+      setError(err.message || 'Failed to load your dashboard data.');
+    }).finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -40,8 +49,9 @@ export const UserDashboardPage: React.FC<{ setActiveTab: (t: string) => void }> 
     try {
       await apiDeleteItinerary(id);
       setItineraries(prev => prev.filter(i => i.id !== id));
+      if (expandedItinId === id) setExpandedItinId(null);
     } catch (err: any) {
-      alert(err.message || "Failed to delete itinerary");
+      setError(err.message || "Failed to delete itinerary");
     }
   };
 
@@ -49,8 +59,8 @@ export const UserDashboardPage: React.FC<{ setActiveTab: (t: string) => void }> 
     try {
       await apiToggleFavorite(dId);
       setFavorites(prev => prev.filter(d => d.id !== dId));
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setError(err.message || "Failed to remove favorite");
     }
   };
 
@@ -135,6 +145,14 @@ export const UserDashboardPage: React.FC<{ setActiveTab: (t: string) => void }> 
           </button>
         </div>
 
+        {/* Error Banner */}
+        {error && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center justify-between">
+            <span>{error}</span>
+            <button onClick={loadUserData} className="font-bold underline">Retry</button>
+          </div>
+        )}
+
         {/* CONTENT AREA */}
         {activeTabSub === 'itineraries' ? (
           <div className="space-y-4">
@@ -182,7 +200,14 @@ export const UserDashboardPage: React.FC<{ setActiveTab: (t: string) => void }> 
                           {isExpanded ? 'Hide Details' : 'View Timetable'}
                         </button>
                         <button
-                          onClick={() => window.print()}
+                          onClick={() => {
+                            if (itin.id && expandedItinId !== itin.id) {
+                              setExpandedItinId(itin.id);
+                              setTimeout(() => window.print(), 100);
+                            } else {
+                              window.print();
+                            }
+                          }}
                           className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors"
                           title="Print Trip"
                         >
@@ -268,7 +293,7 @@ export const UserDashboardPage: React.FC<{ setActiveTab: (t: string) => void }> 
                     <div className="p-4 flex items-center justify-between text-xs">
                       <span className="text-slate-500">{dest.locality}</span>
                       <button
-                        onClick={() => setActiveTab('map')}
+                        onClick={() => onViewOnMap ? onViewOnMap(dest.id) : setActiveTab('map')}
                         className="text-teal-700 font-bold hover:underline"
                       >
                         View on Map

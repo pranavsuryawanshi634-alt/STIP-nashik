@@ -1,7 +1,31 @@
-import React from 'react';
-import { Compass, Phone, Shield, ExternalLink, Heart, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Phone, Shield, Sparkles } from 'lucide-react';
+import { apiGetHealth } from '../services/api';
 
 export const Footer: React.FC<{ setActiveTab: (t: string) => void }> = ({ setActiveTab }) => {
+  const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'degraded' | 'offline'>('checking');
+
+  useEffect(() => {
+    let active = true;
+    apiGetHealth()
+      .then((res) => {
+        if (!active) return;
+        setApiStatus(res.status === 'healthy' ? 'online' : 'degraded');
+      })
+      .catch(() => {
+        if (!active) return;
+        setApiStatus('offline');
+      });
+    return () => { active = false; };
+  }, []);
+
+  const statusMeta = {
+    checking: { text: 'Checking API...', color: 'text-slate-400', dot: 'bg-slate-400' },
+    online: { text: 'API Online', color: 'text-emerald-500', dot: 'bg-emerald-500 animate-ping' },
+    degraded: { text: 'API Degraded', color: 'text-amber-400', dot: 'bg-amber-400' },
+    offline: { text: 'API Offline', color: 'text-rose-400', dot: 'bg-rose-400' },
+  }[apiStatus];
+
   return (
     <footer className="bg-slate-950 text-slate-400 border-t border-slate-800 text-sm mt-auto">
       {/* Saffron and teal accent highlight */}
@@ -18,7 +42,7 @@ export const Footer: React.FC<{ setActiveTab: (t: string) => void }> = ({ setAct
               <span className="text-white font-bold text-base tracking-tight">STIP NASHIK</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Smart AI Tourism Platform (STIP) for Nashik, Maharashtra. Engineering real-time crowd predictions, machine learning models, and personalized itinerary planning for pilgrims and tourists.
+              Smart AI Tourism Platform (STIP) for Nashik, Maharashtra. Engineering crowd forecasts, machine learning models, and personalized itinerary planning for pilgrims and tourists.
             </p>
             <div className="text-xs text-amber-400/90 font-medium flex items-center gap-1.5 pt-1">
               <Sparkles size={14} /> Second-Year Computer Engineering Project
@@ -75,9 +99,9 @@ export const Footer: React.FC<{ setActiveTab: (t: string) => void }> = ({ setAct
           <div className="flex items-center gap-4">
             <button onClick={() => setActiveTab('about')} className="hover:text-slate-300">About STIP & Architecture</button>
             <span className="text-slate-700">•</span>
-            <span className="text-emerald-500 flex items-center gap-1 font-mono">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
-              API Online
+            <span className={`${statusMeta.color} flex items-center gap-1 font-mono`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dot} inline-block`} />
+              {statusMeta.text}
             </span>
           </div>
         </div>

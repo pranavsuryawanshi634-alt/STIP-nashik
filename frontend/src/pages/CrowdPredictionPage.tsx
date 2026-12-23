@@ -16,9 +16,9 @@ import {
   Filler
 } from 'chart.js';
 import { Line, Bar } from 'react-chartjs-2';
-import { Destination, CrowdPrediction, CrowdTrend, CrowdDestinationStatus } from '../types';
+import { Destination, CrowdPrediction, CrowdTrend, CrowdDestinationStatus, CrowdModelMetrics } from '../types';
 import {
-  apiGetDestinations, apiPredictCrowd, apiGetCrowdTrends, apiGetCrowdDestinations
+  apiGetDestinations, apiPredictCrowd, apiGetCrowdTrends, apiGetCrowdDestinations, apiGetCrowdMetrics
 } from '../services/api';
 
 ChartJS.register(
@@ -42,31 +42,38 @@ export const CrowdPredictionPage: React.FC<{ setActiveTab: (t: string) => void }
   const [prediction, setPrediction] = useState<CrowdPrediction | null>(null);
   const [trends, setTrends] = useState<CrowdTrend[]>([]);
   const [allStatuses, setAllStatuses] = useState<CrowdDestinationStatus[]>([]);
+  const [metrics, setMetrics] = useState<CrowdModelMetrics | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Fetch initial destinations list
+  // Fetch initial destinations list & live ML metrics
   useEffect(() => {
     apiGetDestinations().then(dests => {
       setDestinations(dests);
       if (dests.length > 0 && !selectedDestId) {
         setSelectedDestId(dests[0].id);
       }
-    }).catch(console.error);
+    }).catch((err: any) => setError(err.message || 'Failed to load destinations'));
+
+    apiGetCrowdMetrics().then(setMetrics).catch(() => null);
   }, []);
 
   // Fetch prediction and trends whenever destId, date or weather changes
   const runPrediction = () => {
     if (!selectedDestId) return;
     setLoading(true);
+    setError(null);
     Promise.all([
       apiPredictCrowd(selectedDestId, targetDate, weatherCondition),
-      apiGetCrowdTrends(selectedDestId, targetDate, 7),
+      apiGetCrowdTrends(selectedDestId, targetDate, 7, weatherCondition),
       apiGetCrowdDestinations(targetDate)
     ]).then(([pred, trendData, statuses]) => {
       setPrediction(pred);
       setTrends(trendData);
       setAllStatuses(statuses);
-    }).catch(console.error).finally(() => {
+    }).catch((err: any) => {
+      setError(err.message || 'Failed to load crowd forecast. Please verify the backend is running.');
+    }).finally(() => {
       setLoading(false);
     });
   };
@@ -197,6 +204,19 @@ export const CrowdPredictionPage: React.FC<{ setActiveTab: (t: string) => void }
             </select>
           </div>
         </div>
+
+        {/* Error Banner */}
+        {error && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center justify-between gap-2">
+            <span>{error}</span>
+            <button onClick={runPrediction} className="font-bold underline shrink-0">Retry</button>
+          </div>
+        )}
+
+        {/* Loading indicator when refreshing */}
+        {loading && !prediction && (
+          <div className="h-64 rounded-3xl bg-slate-200 animate-pulse" />
+        )}
 
         {/* PREDICTION RESULT CARD */}
         {prediction && (
@@ -359,20 +379,28 @@ export const CrowdPredictionPage: React.FC<{ setActiveTab: (t: string) => void }
 
             <div className="space-y-2 text-xs">
               <div className="flex justify-between py-1.5 border-b border-slate-800">
-                <span className="text-slate-400">R² Accuracy Score</span>
-                <span className="font-mono font-bold text-emerald-400">0.8883 (88.8%)</span>
+                <span className="text-slate-400">R² Score (Synthetic)</span>
+                <span className="font-mono font-bold text-emerald-400">
+                  {metrics ? `${metrics.r2_score.toFixed(4)} (${(metrics.r2_score * 100).toFixed(1)}%)` : 'Loading...'}
+                </span>
               </div>
               <div className="flex justify-between py-1.5 border-b border-slate-800">
-                <span className="text-slate-400">Historical Samples</span>
-                <span className="font-mono font-bold text-slate-200">6,825 Records</span>
+                <span className="text-slate-400">Training Samples</span>
+                <span className="font-mono font-bold text-slate-200">
+                  {metrics ? `${metrics.records_trained.toLocaleString()} Records` : 'Loading...'}
+                </span>
               </div>
               <div className="flex justify-between py-1.5 border-b border-slate-800">
-                <span className="text-slate-400">Model Pipeline</span>
-                <span className="text-slate-200">Scikit-Learn 1.4+</span>
+                <span className="text-slate-400">Mean Abs. Error</span>
+                <span className="font-mono font-bold text-slate-200">
+                  {metrics ? `±${metrics.mae.toLocaleString()} visitors` : '—'}
+                </span>
               </div>
               <div className="flex justify-between py-1.5">
-                <span className="text-slate-400">Retrain Pipeline</span>
-                <span className="text-amber-400 font-semibold">Admin CSV Upload Ready</span>
+                <span className="text-slate-400">Dataset Source</span>
+                <span className="text-amber-400 font-semibold text-right">
+                  {metrics?.data_source === 'UPLOADED_CSV_DATASET' ? 'Admin CSV Upload' : 'Simulated Historical'}
+                </span>
               </div>
             </div>
 

@@ -5,6 +5,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 from app.database.session import Base
 
+def _utcnow():
+    return datetime.datetime.now(datetime.timezone.utc)
+
 class User(Base):
     __tablename__ = "users"
 
@@ -13,7 +16,7 @@ class User(Base):
     hashed_password = Column(String(255), nullable=False)
     full_name = Column(String(255), nullable=False)
     role = Column(String(50), default="user", nullable=False) # "user" or "admin"
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
     preferences = Column(JSON, default=dict)
 
     itineraries = relationship("Itinerary", back_populates="user", cascade="all, delete-orphan")
@@ -40,7 +43,7 @@ class Destination(Base):
     image_url = Column(String(500), nullable=True)
     tags = Column(JSON, default=list)
     is_verified = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
 
     favorites = relationship("Favorite", back_populates="destination", cascade="all, delete-orphan")
 
@@ -81,7 +84,7 @@ class Itinerary(Base):
     budget_breakdown = Column(JSON, default=dict)
     local_tips = Column(JSON, default=list)
     generated_by = Column(String(50), default="hybrid") # "gemini_ai" or "heuristic_engine"
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
 
     user = relationship("User", back_populates="itineraries")
     items = relationship("ItineraryItem", back_populates="itinerary", cascade="all, delete-orphan", order_by="ItineraryItem.day_number, ItineraryItem.sequence_order")
@@ -109,7 +112,7 @@ class Favorite(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     destination_id = Column(String(100), ForeignKey("destinations.id", ondelete="CASCADE"), nullable=False)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
 
     user = relationship("User", back_populates="favorites")
     destination = relationship("Destination", back_populates="favorites")
@@ -138,4 +141,4 @@ class CrowdPrediction(Base):
     confidence = Column(Float, default=0.88)
     recommended_time = Column(String(100), default="Morning 07:00 AM - 09:30 AM")
     data_source = Column(String(100), default="SIMULATED_MODEL")
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)

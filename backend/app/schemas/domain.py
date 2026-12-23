@@ -1,14 +1,14 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 
 # --- AUTH SCHEMAS ---
 class UserBase(BaseModel):
     email: EmailStr
-    full_name: str
+    full_name: str = Field(min_length=2, max_length=120)
 
 class UserCreate(UserBase):
-    password: str
+    password: str = Field(min_length=6, max_length=128)
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -20,8 +20,7 @@ class UserOut(UserBase):
     created_at: datetime
     preferences: Optional[Dict[str, Any]] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class Token(BaseModel):
     access_token: str
@@ -34,6 +33,48 @@ class TokenData(BaseModel):
 
 # --- DESTINATION SCHEMAS ---
 class DestinationBase(BaseModel):
+    id: str = Field(min_length=2, max_length=100, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    name: str = Field(min_length=2, max_length=255)
+    category: str = Field(min_length=2, max_length=100)
+    subcategory: Optional[str] = None
+    description: str = Field(min_length=5)
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    address: str = Field(min_length=2, max_length=255)
+    locality: str = Field(min_length=2, max_length=150)
+    opening_hours: str = "Check locally"
+    entry_fee: str = "Free"
+    estimated_visit_duration_mins: int = Field(default=60, ge=10, le=720)
+    best_time_to_visit: str = "Morning or late afternoon"
+    accessibility_info: str = "Partially accessible"
+    official_website: Optional[str] = None
+    image_url: Optional[str] = None
+    tags: List[str] = []
+    is_verified: bool = True
+
+class DestinationCreate(DestinationBase):
+    pass
+
+class DestinationUpdate(BaseModel):
+    name: str = Field(min_length=2, max_length=255)
+    category: str = Field(min_length=2, max_length=100)
+    subcategory: Optional[str] = None
+    description: str = Field(min_length=5)
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    address: str = Field(min_length=2, max_length=255)
+    locality: str = Field(min_length=2, max_length=150)
+    opening_hours: str = "Check locally"
+    entry_fee: str = "Free"
+    estimated_visit_duration_mins: int = Field(default=60, ge=10, le=720)
+    best_time_to_visit: str = "Morning or late afternoon"
+    accessibility_info: str = "Partially accessible"
+    official_website: Optional[str] = None
+    image_url: Optional[str] = None
+    tags: List[str] = []
+    is_verified: bool = True
+
+class DestinationOut(BaseModel):
     id: str
     name: str
     category: str
@@ -52,16 +93,10 @@ class DestinationBase(BaseModel):
     image_url: Optional[str] = None
     tags: List[str] = []
     is_verified: bool = True
-
-class DestinationCreate(DestinationBase):
-    pass
-
-class DestinationOut(DestinationBase):
     created_at: datetime
     is_favorite: Optional[bool] = False
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 # --- BUSINESS SCHEMAS ---
 class BusinessBase(BaseModel):
@@ -85,8 +120,7 @@ class BusinessBase(BaseModel):
 class BusinessOut(BusinessBase):
     distance_km: Optional[float] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 # --- ITINERARY SCHEMAS ---
 class ItineraryGenerateRequest(BaseModel):
@@ -133,8 +167,7 @@ class ItineraryOut(BaseModel):
     created_at: Optional[datetime] = None
     items: List[ItineraryItemOut]
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 # --- CROWD PREDICTION SCHEMAS ---
 class CrowdPredictRequest(BaseModel):

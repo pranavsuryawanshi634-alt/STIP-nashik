@@ -10,19 +10,26 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
 def register(user_in: UserCreate, db: Session = Depends(get_db)):
-    existing = db.query(User).filter(User.email == user_in.email.lower()).first()
+    clean_email = user_in.email.strip().lower()
+    clean_name = user_in.full_name.strip()
+    if len(clean_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Full name must be at least 2 characters"
+        )
+    existing = db.query(User).filter(User.email == clean_email).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A user with this email address already exists"
         )
-    
+
     # Hash password
     hashed_pwd = get_password_hash(user_in.password)
     user = User(
-        email=user_in.email.lower(),
+        email=clean_email,
         hashed_password=hashed_pwd,
-        full_name=user_in.full_name,
+        full_name=clean_name,
         role="user",
         preferences={}
     )
@@ -35,7 +42,7 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=Token)
 def login(login_data: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == login_data.email.lower()).first()
+    user = db.query(User).filter(User.email == login_data.email.strip().lower()).first()
     if not user or not verify_password(login_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

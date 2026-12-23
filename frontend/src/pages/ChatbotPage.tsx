@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  MessageSquareText, Send, Sparkles, Bot, User, MapPin,
-  CloudSun, Shield, ArrowRight, CornerDownLeft
+  Send, Sparkles, Bot, User
 } from 'lucide-react';
 import { apiSendChatMessage } from '../services/api';
 
@@ -11,13 +10,28 @@ interface Message {
   suggested_places?: string[];
   weather_info?: string;
   source?: string;
+  isError?: boolean;
 }
+
+// Safely render **bold** and *italic* inline tokens without dangerouslySetInnerHTML
+const renderFormattedText = (text: string): React.ReactNode => {
+  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      return <strong key={idx} className="font-semibold">{token.slice(2, -2)}</strong>;
+    }
+    if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
+      return <em key={idx} className="italic">{token.slice(1, -1)}</em>;
+    }
+    return <React.Fragment key={idx}>{token}</React.Fragment>;
+  });
+};
 
 export const ChatbotPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ setActiveTab }) => {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content: "Namaste! 🙏 I am your **STIP Travel Assistant** for Nashik, Maharashtra.\n\nI can help you with personalized trip planning, predicted crowd levels at Trimbakeshwar or Sula Vineyards, Panchavati attractions, live weather, and local foodie recommendations. What would you like to know today?",
+      content: "Namaste! I am your **STIP Travel Assistant** for Nashik, Maharashtra.\n\nI can help you with personalized trip planning, simulated crowd estimates at Trimbakeshwar or Sula Vineyards, Panchavati attractions, weather updates, and local hotel & food recommendations from our database. What would you like to know today?",
       suggested_places: ["Trimbakeshwar", "Panchavati", "Sula Vineyards"]
     }
   ]);
@@ -31,6 +45,7 @@ export const ChatbotPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ s
     "Plan a 2-day trip within Rs. 5,000",
     "What is the predicted crowd at Trimbakeshwar today?",
     "Attractions near Panchavati",
+    "Recommend hotels in Nashik",
     "Famous Nashik Misal & street food points",
     "What is the current weather in Nashik?"
   ];
@@ -54,7 +69,9 @@ export const ChatbotPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ s
     setLoading(true);
 
     try {
-      const historyPayload = messages.map(m => ({ role: m.role, content: m.content }));
+      const historyPayload = messages
+        .filter(m => !m.isError)
+        .map(m => ({ role: m.role, content: m.content }));
       const res = await apiSendChatMessage(query, historyPayload);
 
       setMessages(prev => [
@@ -72,7 +89,8 @@ export const ChatbotPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ s
         ...prev,
         {
           role: 'assistant',
-          content: "I'm having trouble connecting to the Nashik tourism database right now. Please try again or check the Explore directory directly."
+          isError: true,
+          content: `Could not reach the STIP assistant (${err.message || 'network error'}). Please ensure the backend server is running and try again.`
         }
       ]);
     } finally {
@@ -93,11 +111,11 @@ export const ChatbotPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ s
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-bold">STIP Travel Assistant</h2>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/30">
-                  RAG Grounded AI
+                  DB Grounded
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Grounded in the official Nashik database • Real coordinates, crowd & weather
+                Uses Gemini RAG when configured, otherwise Nashik database knowledge base
               </p>
             </div>
           </div>
@@ -133,7 +151,9 @@ export const ChatbotPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ s
                 className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
               >
                 {!isUser && (
-                  <div className="w-8 h-8 rounded-xl bg-teal-600 flex items-center justify-center text-white shrink-0 mt-1 shadow-sm">
+                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0 mt-1 shadow-sm ${
+                    m.isError ? 'bg-rose-500' : 'bg-teal-600'
+                  }`}>
                     <Bot size={18} />
                   </div>
                 )}
@@ -142,12 +162,21 @@ export const ChatbotPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ s
                   className={`max-w-[85%] sm:max-w-[75%] rounded-2xl p-4 text-xs sm:text-sm leading-relaxed space-y-2 ${
                     isUser
                       ? 'bg-slate-900 text-white rounded-br-none'
+                      : m.isError
+                      ? 'bg-rose-50 border border-rose-200 text-rose-800 rounded-bl-none'
                       : 'bg-slate-50 border border-slate-200 text-slate-800 rounded-bl-none'
                   }`}
                 >
                   <div className="whitespace-pre-line font-normal">
-                    {m.content}
+                    {renderFormattedText(m.content)}
                   </div>
+
+                  {/* Source badge for assistant replies */}
+                  {!isUser && m.source && (
+                    <div className="text-[10px] font-semibold text-slate-400">
+                      Source: {m.source === 'GEMINI_RAG' ? 'Gemini AI (RAG)' : 'Nashik DB Knowledge Base (Offline Fallback)'}
+                    </div>
+                  )}
 
                   {/* Grounded Tags if present */}
                   {m.suggested_places && m.suggested_places.length > 0 && (
@@ -198,12 +227,13 @@ export const ChatbotPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ s
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleSend();
             }}
-            placeholder="Ask about Nashik itineraries, crowd predictions, waterfalls, food..."
+            placeholder="Ask about Nashik itineraries, crowd predictions, hotels, food..."
             className="w-full py-2.5 px-4 text-xs sm:text-sm font-medium focus:outline-none bg-transparent text-slate-800 placeholder-slate-400"
           />
           <button
             onClick={() => handleSend()}
             disabled={!input.trim() || loading}
+            aria-label="Send message"
             className="p-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-40 transition-colors shadow-sm shrink-0"
           >
             <Send size={16} />

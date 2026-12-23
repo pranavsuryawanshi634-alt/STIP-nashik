@@ -1,14 +1,17 @@
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from app.database.session import engine, Base
+from app.database.session import engine, Base, get_db, DATABASE_URL
 from app.database.seed import seed
 from app.api import auth, destinations, itineraries, crowd, businesses, chat, weather, admin
+from app.ml.crowd_model import crowd_model_engine
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -18,6 +21,18 @@ async def lifespan(app: FastAPI):
         seed()
     except Exception as e:
         print(f"Startup seeding notice: {e}")
+    # Sync ML engine destination metadata with database
+    try:
+        from app.database.session import SessionLocal
+        from app.models.entities import Destination
+        db = SessionLocal()
+        try:
+            db_dests = db.query(Destination).all()
+            crowd_model_engine.sync_destinations_from_db(db_dests)
+        finally:
+            db.close()
+    except Exception as e:
+        print(f"ML destination sync notice: {e}")
     yield
 
 app = FastAPI(
@@ -27,21 +42,17 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS configuration for React frontend
-origins = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "*"
-]
+# Strict CORS configuration for React frontend (no wildcard with credentials)
+default_origins = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
+raw_origins = os.getenv("CORS_ORIGINS", default_origins)
+origins = [o.strip() for o in raw_origins.split(",") if o.strip() and o.strip() != "*"]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 # Include API routers
@@ -65,13 +76,27 @@ def root():
     }
 
 @app.get("/api/health")
-def health_check():
+def health_check(db: Session = Depends(get_db)):
+    db_ok = False
+    db_type = "sqlite" if DATABASE_URL.startswith("sqlite") else "postgresql"
+    try:
+        db.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception:
+        db_ok = False
+
+    ml_ok = crowd_model_engine.model is not None
+    gemini_configured = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    weather_configured = bool(os.getenv("OPENWEATHERMAP_API_KEY", "").strip())
+
+    overall = "healthy" if db_ok else "degraded"
     return {
-        "status": "healthy",
+        "status": overall,
         "services": {
-            "database": "sqlite/postgresql",
-            "crowd_ml": "operational",
-            "trip_planner": "operational",
-            "chatbot": "operational"
+            "database": f"{db_type} ({'connected' if db_ok else 'error'})",
+            "crowd_ml": "operational (simulated model)" if ml_ok else "model unavailable",
+            "trip_planner": "gemini_configured" if gemini_configured else "heuristic_fallback",
+            "chatbot": "gemini_configured" if gemini_configured else "knowledge_base_fallback",
+            "weather": "openweathermap_configured" if weather_configured else "seasonal_fallback"
         }
     }

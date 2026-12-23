@@ -1,14 +1,13 @@
 import os
 import httpx
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any
 
-OPENWEATHERMAP_API_KEY = os.getenv("OPENWEATHERMAP_API_KEY", "")
 NASHIK_LAT = 19.9975
 NASHIK_LON = 73.7898
 
-def get_seasonal_fallback_weather() -> Dict[str, Any]:
-    month = datetime.utcnow().month
+def get_seasonal_fallback_weather(note: str | None = None) -> Dict[str, Any]:
+    month = datetime.now(timezone.utc).month
     if month in [6, 7, 8, 9]:
         temp = 25.5
         condition = "Rainy / Pleasant"
@@ -43,15 +42,16 @@ def get_seasonal_fallback_weather() -> Dict[str, Any]:
         "description": description,
         "source": "DEMO_ESTIMATE_SEASONAL",
         "is_live": False,
-        "note": "OpenWeatherMap API key not configured. Displaying calibrated Nashik seasonal climate."
+        "note": note or "OpenWeatherMap API key not configured. Displaying calibrated Nashik seasonal climate."
     }
 
 async def get_nashik_weather() -> Dict[str, Any]:
-    if not OPENWEATHERMAP_API_KEY:
+    api_key = os.getenv("OPENWEATHERMAP_API_KEY", "").strip()
+    if not api_key:
         return get_seasonal_fallback_weather()
 
     try:
-        url = f"https://api.openweathermap.org/data/2.5/weather?lat={NASHIK_LAT}&lon={NASHIK_LON}&appid={OPENWEATHERMAP_API_KEY}&units=metric"
+        url = f"https://api.openweathermap.org/data/2.5/weather?lat={NASHIK_LAT}&lon={NASHIK_LON}&appid={api_key}&units=metric"
         async with httpx.AsyncClient(timeout=4.0) as client:
             resp = await client.get(url)
             if resp.status_code == 200:
@@ -67,7 +67,10 @@ async def get_nashik_weather() -> Dict[str, Any]:
                     "is_live": True,
                     "note": "Real-time live telemetry from OpenWeatherMap API."
                 }
-            else:
-                return get_seasonal_fallback_weather()
+            return get_seasonal_fallback_weather(
+                note=f"OpenWeatherMap request returned HTTP {resp.status_code}. Displaying seasonal climate estimate."
+            )
     except Exception:
-        return get_seasonal_fallback_weather()
+        return get_seasonal_fallback_weather(
+            note="OpenWeatherMap API temporarily unreachable. Displaying seasonal climate estimate."
+        )

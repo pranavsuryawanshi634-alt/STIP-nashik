@@ -4,7 +4,7 @@ import { apiGetCurrentWeather } from '../services/api';
 import { WeatherInfo } from '../types';
 import {
   Compass, Map, Sparkles, Users, Hotel, MessageSquareText,
-  User, Shield, LogOut, Menu, X, CloudSun, Calendar
+  User, Shield, LogOut, Menu, X, CloudSun
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -51,11 +51,17 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
         </div>
         
         {weather && (
-          <div className="flex items-center gap-1.5 bg-black/30 px-2 py-0.5 rounded-full text-slate-300">
+          <div
+            title={weather.note}
+            className="flex items-center gap-1.5 bg-black/30 px-2 py-0.5 rounded-full text-slate-300"
+          >
             <CloudSun size={13} className="text-amber-400" />
             <span>Nashik:</span>
             <span className="font-semibold text-white">{weather.temperature_c}°C</span>
             <span className="hidden md:inline text-slate-400">({weather.condition})</span>
+            {!weather.is_live && (
+              <span className="text-[10px] font-semibold text-amber-300 bg-amber-500/20 px-1.5 py-0.2 rounded">Est.</span>
+            )}
           </div>
         )}
       </div>

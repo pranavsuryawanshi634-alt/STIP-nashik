@@ -1,14 +1,12 @@
 import os
 import json
 import httpx
-from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional
+from datetime import datetime
+from typing import Dict, Any, List
 from sqlalchemy.orm import Session
-from app.models.entities import Destination, Business, Itinerary, ItineraryItem
+from app.models.entities import Destination
 from app.schemas.domain import ItineraryGenerateRequest, ItineraryOut, ItineraryItemOut
-from app.utils.geo import haversine_distance_km
-
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+from app.utils.geo import haversine_distance_km, get_zone_for_destination
 
 LOCAL_FOOD_RECOMMENDATIONS = {
     "breakfast": [
@@ -37,106 +35,137 @@ NASHIK_TRAVEL_TIPS = [
     "Shared autos and city buses connect Central Bus Stand (CBS) to Panchavati, Gangapur Road, and Nashik Road regularly."
 ]
 
+INTEREST_CATEGORY_WEIGHTS = {
+    "temples": {"Religious": 3, "Heritage": 1},
+    "temple": {"Religious": 3, "Heritage": 1},
+    "religious": {"Religious": 3},
+    "spiritual": {"Religious": 3},
+    "pilgrimage": {"Religious": 3},
+    "wine": {"Culture": 3},
+    "vineyard": {"Culture": 3},
+    "food": {"Culture": 2, "Nature": 1},
+    "leisure": {"Culture": 2, "Nature": 2},
+    "nature": {"Nature": 3, "Adventure": 1},
+    "scenic": {"Nature": 3},
+    "waterfall": {"Nature": 3},
+    "history": {"Heritage": 3},
+    "heritage": {"Heritage": 3},
+    "culture": {"Culture": 2, "Heritage": 2},
+    "adventure": {"Adventure": 3, "Nature": 1},
+    "trekking": {"Adventure": 3},
+    "family": {"Nature": 2, "Heritage": 2, "Religious": 1},
+}
+
+MODE_SPEED_KMH = {
+    "Cab / Taxi": 28.0,
+    "Two-Wheeler": 25.0,
+    "Auto-rickshaw": 22.0,
+    "Public Bus": 18.0,
+}
+
+def _score_destination(dest: Destination, interests: List[str]) -> int:
+    score = 0
+    lower_interests = [i.strip().lower() for i in interests]
+    dest_text = f"{dest.id} {dest.name} {dest.category} {dest.subcategory or ''} {' '.join(dest.tags or [])}".lower()
+
+    for interest in lower_interests:
+        cat_weights = INTEREST_CATEGORY_WEIGHTS.get(interest, {})
+        score += cat_weights.get(dest.category, 0)
+        if interest in dest_text:
+            score += 2
+        if interest in ("wine", "vineyard") and ("sula" in dest.id or "york" in dest.id):
+            score += 4
+        if interest == "family" and dest.id in ("gangapur-dam", "pandav-leni", "muktidham", "gargoti-museum", "someshwar-waterfall"):
+            score += 3
+        if interest == "temples" and dest.id in ("trimbakeshwar", "panchavati", "ramkund", "kalaram-temple"):
+            score += 2
+    return score
+
+def _validate_travel_date(date_str: str) -> str:
+    try:
+        datetime.strptime(date_str, "%Y-%m-%d")
+        return date_str
+    except ValueError:
+        raise ValueError(f"Invalid travel_date '{date_str}'. Expected YYYY-MM-DD.")
+
 def plan_heuristic_itinerary(
     req: ItineraryGenerateRequest,
     db: Session
 ) -> ItineraryOut:
+    valid_date = _validate_travel_date(req.travel_date)
     all_dests = db.query(Destination).all()
-    dest_dict = {d.id: d for d in all_dests}
 
-    # Match destinations based on user interests
-    matched_ids = []
-    interest_lower = [i.lower() for i in req.interests]
+    if not all_dests:
+        raise ValueError("No destinations available in the database to generate an itinerary.")
 
-    # Priority mapping
-    if any(k in interest_lower for k in ["temple", "temples", "religious", "spiritual", "pilgrimage"]):
-        matched_ids.extend(["trimbakeshwar", "panchavati", "ramkund", "kalaram-temple", "kapaleshwar", "muktidham"])
-
-    if any(k in interest_lower for k in ["nature", "scenic", "waterfall"]):
-        matched_ids.extend(["gangapur-dam", "someshwar-waterfall", "brahmagiri-hill", "anjaneri-hills"])
-
-    if any(k in interest_lower for k in ["history", "heritage", "culture"]):
-        matched_ids.extend(["pandav-leni", "coin-museum", "gargoti-museum", "kalaram-temple"])
-
-    if any(k in interest_lower for k in ["wine", "vineyard", "leisure", "food"]):
-        matched_ids.extend(["sula-vineyards", "york-winery", "gangapur-dam"])
-
-    if any(k in interest_lower for k in ["adventure", "trekking"]):
-        matched_ids.extend(["anjaneri-hills", "brahmagiri-hill", "gangapur-dam"])
-
-    # Fallback if no specific matched
-    if not matched_ids:
-        matched_ids = ["trimbakeshwar", "panchavati", "ramkund", "pandav-leni", "sula-vineyards", "gangapur-dam", "someshwar-waterfall"]
-
-    # Remove duplicates preserving order
-    ordered_matched = []
-    for d_id in matched_ids:
-        if d_id not in ordered_matched and d_id in dest_dict:
-            ordered_matched.append(d_id)
-
-    # Days allocation
-    days = min(req.num_days, 5)
+    days = min(max(req.num_days, 1), 5)
     places_per_day = 2 if req.pace == "relaxed" else (3 if req.pace == "balanced" else 4)
+    total_needed = days * places_per_day
 
-    # Specific curated itineraries per day based on geographic zones
-    day_plans_catalog = [
-        # Day 1: Central Heritage & Riverbanks (Panchavati zone)
-        {
-            "dests": ["panchavati", "ramkund", "kalaram-temple", "kapaleshwar"],
-            "theme": "Sacred Heritage & Godavari Ghats"
-        },
-        # Day 2: Holy Jyotirlinga & Mountain (Trimbak zone)
-        {
-            "dests": ["trimbakeshwar", "brahmagiri-hill", "anjaneri-hills", "coin-museum"],
-            "theme": "Trimbakeshwar Pilgrimage & Sahyadri Foothills"
-        },
-        # Day 3: Wine Capital & Waterfront (Gangapur zone)
-        {
-            "dests": ["gangapur-dam", "someshwar-waterfall", "sula-vineyards", "york-winery"],
-            "theme": "Vineyard Trails & Waterfront Sunset"
-        },
-        # Day 4: Ancient Buddhist Caves & South Nashik
-        {
-            "dests": ["pandav-leni", "muktidham", "gargoti-museum"],
-            "theme": "Ancient Rock Architecture & Wonders"
-        },
-        # Day 5: Sahyadri Trekking & Local Culture
-        {
-            "dests": ["anjaneri-hills", "someshwar-waterfall", "ramkund"],
-            "theme": "Panoramic Treks & Local Immersion"
-        }
+    # Score destinations against user interests and cluster by geographic zone
+    scored = sorted(
+        all_dests,
+        key=lambda d: (_score_destination(d, req.interests), d.id),
+        reverse=True,
+    )
+
+    zone_buckets: Dict[str, List[Destination]] = {}
+    for dest in scored:
+        zone = get_zone_for_destination(dest.id)
+        zone_buckets.setdefault(zone, []).append(dest)
+
+    # Rank zones by top interest relevance so Day 1 matches the user's primary interests
+    ordered_zones = sorted(
+        zone_buckets.keys(),
+        key=lambda z: sum(_score_destination(d, req.interests) for d in zone_buckets[z][:places_per_day]),
+        reverse=True,
+    )
+
+    # Build day-by-day geographic clusters prioritizing matched destinations
+    used_ids = set()
+    day_dest_lists: List[List[Destination]] = []
+
+    for day_idx in range(days):
+        day_selected: List[Destination] = []
+        primary_zone = ordered_zones[day_idx % len(ordered_zones)]
+
+        for d in zone_buckets.get(primary_zone, []):
+            if d.id not in used_ids and len(day_selected) < places_per_day:
+                day_selected.append(d)
+                used_ids.add(d.id)
+
+        # Fill remaining slots with highest-scored unused destinations
+        if len(day_selected) < places_per_day:
+            for d in scored:
+                if d.id not in used_ids and len(day_selected) < places_per_day:
+                    day_selected.append(d)
+                    used_ids.add(d.id)
+
+        # If more requested slots than total destinations, allow revisiting top matches
+        if len(day_selected) == 0 and scored:
+            day_selected = scored[:min(places_per_day, len(scored))]
+
+        day_dest_lists.append(day_selected)
+
+    speed_kmh = MODE_SPEED_KMH.get(req.preferred_travel_mode, 25.0)
+    time_slots = [
+        "08:30 AM - 10:30 AM",
+        "11:00 AM - 01:00 PM",
+        "03:30 PM - 05:30 PM",
+        "06:00 PM - 08:00 PM"
     ]
 
     items: List[ItineraryItemOut] = []
-    current_date = datetime.strptime(req.travel_date, "%Y-%m-%d").date() if req.travel_date else datetime.utcnow().date()
-
-    for day_idx in range(days):
+    for day_idx, selected_dests in enumerate(day_dest_lists):
         day_num = day_idx + 1
-        cat_plan = day_plans_catalog[day_idx % len(day_plans_catalog)]
-        selected_dest_ids = cat_plan["dests"][:places_per_day]
-
-        time_slots = [
-            ("08:30 AM - 10:30 AM", "Morning Excursion"),
-            ("11:00 AM - 01:00 PM", "Mid-day Exploration"),
-            ("03:30 PM - 05:30 PM", "Afternoon Visit"),
-            ("06:00 PM - 08:00 PM", "Evening Aarti & Leisure")
-        ]
-
         seq = 1
-        prev_coords = (19.9975, 73.7898) # CBS Nashik approx
+        prev_coords = (19.9975, 73.7898)  # CBS Nashik approx
 
-        for slot_idx, d_id in enumerate(selected_dest_ids):
-            dest = dest_dict.get(d_id)
-            if not dest:
-                continue
-
-            # Calculate travel time from previous point
+        # Insert morning stops, then lunch, then afternoon/evening stops
+        for slot_idx, dest in enumerate(selected_dests):
             dist = haversine_distance_km(prev_coords[0], prev_coords[1], dest.latitude, dest.longitude)
-            # Approx 25 km/h in city traffic + 5 min buffer
-            travel_mins = max(10, int((dist / 25.0) * 60))
+            travel_mins = max(10, int((dist / speed_kmh) * 60) + 5)
             prev_coords = (dest.latitude, dest.longitude)
-
-            slot_time, _ = time_slots[slot_idx % len(time_slots)]
 
             items.append(ItineraryItemOut(
                 day_number=day_num,
@@ -145,7 +174,7 @@ def plan_heuristic_itinerary(
                 destination_name=dest.name,
                 destination_image=dest.image_url,
                 destination_category=dest.category,
-                time_slot=slot_time,
+                time_slot=time_slots[slot_idx % len(time_slots)],
                 activity_title=f"Visit {dest.name}",
                 duration_mins=dest.estimated_visit_duration_mins,
                 travel_time_mins=travel_mins,
@@ -155,42 +184,56 @@ def plan_heuristic_itinerary(
             ))
             seq += 1
 
-        # Add curated food break
-        meal_rec = LOCAL_FOOD_RECOMMENDATIONS["lunch"][day_idx % len(LOCAL_FOOD_RECOMMENDATIONS["lunch"])]
-        items.append(ItineraryItemOut(
-            day_number=day_num,
-            sequence_order=seq,
-            destination_id=None,
-            destination_name=meal_rec["name"],
-            destination_image=None,
-            destination_category="Dining",
-            time_slot="01:15 PM - 02:30 PM",
-            activity_title=f"Lunch: {meal_rec['name']}",
-            duration_mins=75,
-            travel_time_mins=15,
-            notes=meal_rec["note"]
-        ))
+            # Place lunch right after the 2nd stop (or 1st if relaxed)
+            lunch_after_idx = 0 if len(selected_dests) == 2 else 1
+            if slot_idx == lunch_after_idx:
+                meal_rec = LOCAL_FOOD_RECOMMENDATIONS["lunch"][day_idx % len(LOCAL_FOOD_RECOMMENDATIONS["lunch"])]
+                items.append(ItineraryItemOut(
+                    day_number=day_num,
+                    sequence_order=seq,
+                    destination_id=None,
+                    destination_name=meal_rec["name"],
+                    destination_image=None,
+                    destination_category="Dining",
+                    time_slot="01:15 PM - 02:30 PM",
+                    activity_title=f"Lunch: {meal_rec['name']}",
+                    duration_mins=75,
+                    travel_time_mins=15,
+                    notes=meal_rec["note"]
+                ))
+                seq += 1
+
+        if len(selected_dests) < 2:
+            meal_rec = LOCAL_FOOD_RECOMMENDATIONS["lunch"][day_idx % len(LOCAL_FOOD_RECOMMENDATIONS["lunch"])]
+            items.append(ItineraryItemOut(
+                day_number=day_num,
+                sequence_order=seq,
+                destination_id=None,
+                destination_name=meal_rec["name"],
+                destination_image=None,
+                destination_category="Dining",
+                time_slot="01:15 PM - 02:30 PM",
+                activity_title=f"Lunch: {meal_rec['name']}",
+                duration_mins=75,
+                travel_time_mins=15,
+                notes=meal_rec["note"]
+            ))
 
     # Calculate budget breakdown
     total_b = float(req.total_budget)
-    stay_budget = round(total_b * 0.35, 2)
-    food_budget = round(total_b * 0.25, 2)
-    travel_budget = round(total_b * 0.20, 2)
-    entry_budget = round(total_b * 0.12, 2)
-    misc_budget = round(total_b * 0.08, 2)
-
     breakdown = {
-        "Accommodation": stay_budget,
-        "Dining & Snacks": food_budget,
-        "Local Transport": travel_budget,
-        "Entry Tickets & Tastings": entry_budget,
-        "Shopping & Contingency": misc_budget
+        "Accommodation": round(total_b * 0.35, 2),
+        "Dining & Snacks": round(total_b * 0.25, 2),
+        "Local Transport": round(total_b * 0.20, 2),
+        "Entry Tickets & Tastings": round(total_b * 0.12, 2),
+        "Shopping & Contingency": round(total_b * 0.08, 2),
     }
 
+    interest_label = ", ".join([i.title() for i in req.interests[:3]]) if req.interests else "Highlights"
     return ItineraryOut(
-        title=f"Custom {days}-Day Nashik Discovery ({req.pace.title()} Pace)",
+        title=f"Custom {days}-Day Nashik {interest_label} Plan ({req.pace.title()} Pace)",
         starting_location=req.starting_location,
-        start_date=req.travel_date,
+        start_date=valid_date,
         num_days=days,
         total_budget=total_b,
         num_travelers=req.num_travelers,
@@ -207,19 +250,20 @@ async def generate_itinerary(req: ItineraryGenerateRequest, db: Session) -> Itin
     """
     Dual-engine generator:
     1. If GEMINI_API_KEY is configured, uses LLM to generate personalized advice and validates against DB.
-    2. Seamlessly falls back to heuristic engine if key is absent or on API failure.
+    2. Seamlessly falls back to interest-scored heuristic clustering if key is absent or on API failure.
     """
-    if not GEMINI_API_KEY:
+    valid_date = _validate_travel_date(req.travel_date)
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
         return plan_heuristic_itinerary(req, db)
 
     try:
-        # Prompt Gemini with real database context
         dests = db.query(Destination).all()
         dest_summary = [{"id": d.id, "name": d.name, "category": d.category, "duration": d.estimated_visit_duration_mins} for d in dests]
 
         prompt = f"""
 You are an expert travel planner for Nashik, Maharashtra, India.
-Generate a structured {req.num_days}-day travel itinerary for {req.num_travelers} travelers with budget Rs. {req.total_budget}.
+Generate a structured {req.num_days}-day travel itinerary for {req.num_travelers} travelers starting {valid_date} with budget Rs. {req.total_budget}.
 Interests: {', '.join(req.interests)}. Travel mode: {req.preferred_travel_mode}. Pace: {req.pace}.
 Available Nashik Destinations: {json.dumps(dest_summary)}
 
@@ -238,25 +282,24 @@ Return ONLY valid JSON matching this schema:
   ]
 }}
 """
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={GEMINI_API_KEY}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"response_mime_type": "application/json"}
         }
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=12.0) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code == 200:
                 result = resp.json()
                 text_content = result["candidates"][0]["content"]["parts"][0]["text"]
                 data = json.loads(text_content)
 
-                # Validate and construct ItineraryOut
                 dest_dict = {d.id: d for d in dests}
                 items: List[ItineraryItemOut] = []
-                seq = 1
                 for day in data.get("days", []):
-                    d_num = day.get("day_number", 1)
+                    d_num = max(1, min(int(day.get("day_number", 1)), req.num_days))
+                    seq = 1
                     for act in day.get("activities", []):
                         d_id = act.get("destination_id")
                         dest = dest_dict.get(d_id)
@@ -267,33 +310,54 @@ Return ONLY valid JSON matching this schema:
                             destination_name=dest.name if dest else act.get("activity_title"),
                             destination_image=dest.image_url if dest else None,
                             destination_category=dest.category if dest else "Sightseeing",
-                            time_slot=act.get("time_slot", "Morning"),
-                            activity_title=act.get("activity_title", "Activity"),
-                            duration_mins=act.get("duration_mins", 60),
-                            travel_time_mins=act.get("travel_time_mins", 20),
+                            time_slot=str(act.get("time_slot", "Morning")),
+                            activity_title=str(act.get("activity_title", dest.name if dest else "Activity")),
+                            duration_mins=max(15, int(act.get("duration_mins", 60))),
+                            travel_time_mins=max(0, int(act.get("travel_time_mins", 20))),
                             latitude=dest.latitude if dest else None,
                             longitude=dest.longitude if dest else None,
-                            notes=act.get("notes") or (dest.description[:100] if dest else None)
+                            notes=act.get("notes") or (dest.description[:120] if dest else None)
                         ))
                         seq += 1
 
+                if not items:
+                    raise ValueError("Gemini returned empty itinerary items")
+
+                raw_breakdown = data.get("budget_breakdown") or {}
+                safe_breakdown: Dict[str, float] = {}
+                for k, v in raw_breakdown.items():
+                    try:
+                        safe_breakdown[str(k)] = round(float(v), 2)
+                    except (TypeError, ValueError):
+                        continue
+                if not safe_breakdown:
+                    total_b = float(req.total_budget)
+                    safe_breakdown = {
+                        "Accommodation": round(total_b * 0.35, 2),
+                        "Dining & Snacks": round(total_b * 0.25, 2),
+                        "Local Transport": round(total_b * 0.20, 2),
+                        "Entry Tickets & Tastings": round(total_b * 0.12, 2),
+                        "Shopping & Contingency": round(total_b * 0.08, 2),
+                    }
+
+                tips = [str(t) for t in (data.get("local_tips") or []) if str(t).strip()] or NASHIK_TRAVEL_TIPS[:3]
+
                 return ItineraryOut(
-                    title=data.get("title", f"AI-Crafted {req.num_days}-Day Nashik Itinerary"),
+                    title=str(data.get("title") or f"AI-Crafted {req.num_days}-Day Nashik Itinerary"),
                     starting_location=req.starting_location,
-                    start_date=req.travel_date,
+                    start_date=valid_date,
                     num_days=req.num_days,
                     total_budget=req.total_budget,
                     num_travelers=req.num_travelers,
                     travel_mode=req.preferred_travel_mode,
                     pace=req.pace,
                     interests=req.interests,
-                    budget_breakdown=data.get("budget_breakdown", {}),
-                    local_tips=data.get("local_tips", NASHIK_TRAVEL_TIPS[:3]),
+                    budget_breakdown=safe_breakdown,
+                    local_tips=tips,
                     generated_by="gemini_ai",
                     items=items
                 )
     except Exception as e:
-        print(f"Gemini API generation encountered error: {e}. Falling back to rule-based engine.")
+        print(f"Gemini API generation encountered error: {e}. Falling back to heuristic engine.")
 
-    # Seamless fallback
     return plan_heuristic_itinerary(req, db)

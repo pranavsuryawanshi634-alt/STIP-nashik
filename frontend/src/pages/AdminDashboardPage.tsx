@@ -1,16 +1,37 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Shield, Upload, RefreshCw, Database, Users, MapPin, Sparkles,
-  CheckCircle, AlertCircle, FileText, Trash2, Plus, Server, Activity
+  Shield, Upload, RefreshCw, MapPin,
+  CheckCircle, AlertCircle, FileText, Trash2, Plus, Server, Activity, Pencil, X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { AdminStats, Destination } from '../types';
+import { AdminStats, Destination, DestinationPayload } from '../types';
 import {
   apiGetAdminDashboard, apiUploadDataset, apiRetrainModel,
-  apiGetDestinations, apiDeleteDestination
+  apiGetDestinations, apiDeleteDestination, apiCreateDestination, apiUpdateDestination
 } from '../services/api';
 
-export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ setActiveTab }) => {
+const EMPTY_FORM: DestinationPayload = {
+  id: '',
+  name: '',
+  category: 'Religious',
+  subcategory: '',
+  description: '',
+  latitude: 19.9975,
+  longitude: 73.7898,
+  address: '',
+  locality: '',
+  opening_hours: '06:00 AM - 08:00 PM',
+  entry_fee: 'Free',
+  estimated_visit_duration_mins: 60,
+  best_time_to_visit: 'Morning',
+  accessibility_info: 'Partially accessible',
+  official_website: '',
+  image_url: '',
+  tags: [],
+  is_verified: true,
+};
+
+export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }> = ({ setActiveTab: _setActiveTab }) => {
   const { user, login } = useAuth();
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [destinations, setDestinations] = useState<Destination[]>([]);
@@ -20,6 +41,13 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Create / Edit Destination Modal State
+  const [destModalOpen, setDestModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formData, setFormData] = useState<DestinationPayload>(EMPTY_FORM);
+  const [tagsText, setTagsText] = useState('');
+  const [savingDest, setSavingDest] = useState(false);
+
   const loadData = () => {
     setLoading(true);
     Promise.all([
@@ -28,8 +56,8 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
     ]).then(([s, d]) => {
       setStats(s);
       setDestinations(d);
-    }).catch(err => {
-      console.error(err);
+    }).catch((err: any) => {
+      setMsg({ type: 'error', text: err.message || 'Failed to load admin dashboard data.' });
     }).finally(() => {
       setLoading(false);
     });
@@ -47,7 +75,7 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
     try {
       await login('admin@stip-nashik.gov.in', 'Admin@Nashik2026');
     } catch (err: any) {
-      alert(err.message || 'Login failed');
+      setMsg({ type: 'error', text: err.message || 'Admin login failed' });
     }
   };
 
@@ -83,18 +111,89 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
     }
   };
 
+  const openCreateModal = () => {
+    setEditingId(null);
+    setFormData(EMPTY_FORM);
+    setTagsText('');
+    setDestModalOpen(true);
+    setMsg(null);
+  };
+
+  const openEditModal = (d: Destination) => {
+    setEditingId(d.id);
+    setFormData({
+      id: d.id,
+      name: d.name,
+      category: d.category,
+      subcategory: d.subcategory || '',
+      description: d.description,
+      latitude: d.latitude,
+      longitude: d.longitude,
+      address: d.address,
+      locality: d.locality,
+      opening_hours: d.opening_hours,
+      entry_fee: d.entry_fee,
+      estimated_visit_duration_mins: d.estimated_visit_duration_mins,
+      best_time_to_visit: d.best_time_to_visit,
+      accessibility_info: d.accessibility_info,
+      official_website: d.official_website || '',
+      image_url: d.image_url || '',
+      tags: d.tags || [],
+      is_verified: d.is_verified,
+    });
+    setTagsText((d.tags || []).join(', '));
+    setDestModalOpen(true);
+    setMsg(null);
+  };
+
+  const handleSaveDestination = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingDest(true);
+    setMsg(null);
+    const parsedTags = tagsText.split(',').map(t => t.trim()).filter(Boolean);
+    const payload: DestinationPayload = {
+      ...formData,
+      id: formData.id.trim().toLowerCase(),
+      name: formData.name.trim(),
+      latitude: Number(formData.latitude),
+      longitude: Number(formData.longitude),
+      estimated_visit_duration_mins: Number(formData.estimated_visit_duration_mins),
+      tags: parsedTags,
+      official_website: formData.official_website?.trim() || undefined,
+      image_url: formData.image_url?.trim() || undefined,
+      subcategory: formData.subcategory?.trim() || undefined,
+    };
+
+    try {
+      if (editingId) {
+        const { id: _ignored, ...updateBody } = payload;
+        await apiUpdateDestination(editingId, updateBody);
+        setMsg({ type: 'success', text: `Destination '${editingId}' updated successfully.` });
+      } else {
+        await apiCreateDestination(payload);
+        setMsg({ type: 'success', text: `Destination '${payload.id}' created successfully.` });
+      }
+      setDestModalOpen(false);
+      loadData();
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err.message || 'Failed to save destination' });
+    } finally {
+      setSavingDest(false);
+    }
+  };
+
   const handleDeleteDest = async (id: string) => {
     if (!window.confirm(`Are you sure you want to remove destination '${id}'?`)) return;
     try {
       await apiDeleteDestination(id);
-      setDestinations(prev => prev.filter(d => d.id !== id));
       setMsg({ type: 'success', text: `Destination '${id}' deleted successfully.` });
+      loadData();
     } catch (err: any) {
-      setMsg({ type: 'error', text: err.message || 'Failed to delete' });
+      setMsg({ type: 'error', text: err.message || 'Failed to delete destination' });
     }
   };
 
-  // If not logged in as Admin, show restricted barrier with quick demo login
+  // If not logged in as Admin, show restricted barrier with clearly labeled local demo access
   if (!user || user.role !== 'admin') {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
@@ -104,13 +203,19 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
           </div>
           <h2 className="text-2xl font-bold text-slate-900">Administrator Portal</h2>
           <p className="text-xs text-slate-500 leading-relaxed">
-            Role-based authorization is enforced. Only verified Nashik tourism administrators can modify attractions, upload visitor counts, and trigger ML retraining.
+            Role-based authorization is enforced on the backend. Only verified Nashik tourism administrators can modify attractions, upload visitor counts, and trigger ML retraining.
           </p>
 
+          {msg && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+              {msg.text}
+            </div>
+          )}
+
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-left text-xs space-y-1">
-            <span className="font-bold text-slate-700 block">Default Demo Administrator:</span>
+            <span className="font-bold text-slate-700 block">Local Demo Administrator (Dev Only):</span>
             <div className="text-slate-600 font-mono">admin@stip-nashik.gov.in</div>
-            <div className="text-slate-600 font-mono">Password: Admin@Nashik2026</div>
+            <div className="text-slate-500 text-[11px]">Remove quick-login before any public deployment.</div>
           </div>
 
           <button
@@ -155,16 +260,23 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
 
         {/* Status Notification Message */}
         {msg && (
-          <div className={`p-4 rounded-2xl text-xs font-medium flex items-center gap-2 border ${
+          <div className={`p-4 rounded-2xl text-xs font-medium flex items-center justify-between gap-2 border ${
             msg.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
           }`}>
-            {msg.type === 'success' ? <CheckCircle size={16} /> : <AlertCircle size={16} />}
-            <span>{msg.text}</span>
+            <span className="flex items-center gap-2">
+              {msg.type === 'success' ? <CheckCircle size={16} /> : <AlertCircle size={16} />}
+              <span>{msg.text}</span>
+            </span>
+            <button onClick={() => setMsg(null)} className="font-bold">×</button>
           </div>
         )}
 
         {/* METRICS CARDS */}
-        {stats && (
+        {loading && !stats ? (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map(n => <div key={n} className="h-24 rounded-2xl bg-slate-200 animate-pulse" />)}
+          </div>
+        ) : stats && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-1">
               <span className="text-xs text-slate-400 font-medium">Registered Users</span>
@@ -216,9 +328,9 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px]">Status</span>
+                    <span className="text-slate-400 block text-[11px]">Source</span>
                     <span className="font-semibold text-teal-700">
-                      {stats.model_status.status}
+                      {stats.model_status.data_source === 'UPLOADED_CSV_DATASET' ? 'Uploaded CSV' : 'Simulated Synthetic'}
                     </span>
                   </div>
                 </div>
@@ -251,8 +363,7 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
             </h3>
 
             <p className="text-xs text-slate-500 leading-relaxed">
-              Upload authenticated footfall logs from tourism sensors, temple trusts, or manual gate counters.
-              Supported CSV headers: <code>destination_id, date, visitor_count, weekday, festival_flag, weather_condition</code>.
+              Upload footfall logs (max 5 MB, min 10 rows). Required columns: <code>destination_id, date, visitor_count</code>. Optional (auto-derived if omitted): <code>festival_flag, weather_condition, weekday</code>.
             </p>
 
             <form onSubmit={handleFileUpload} className="space-y-4 pt-2">
@@ -263,8 +374,9 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
                   id="csv-upload"
                   className="hidden"
                   onChange={(e) => {
-                    if (e.target.value && e.target.files?.[0]) {
+                    if (e.target.files?.[0]) {
                       setSelectedFile(e.target.files[0]);
+                      setMsg(null);
                     }
                   }}
                 />
@@ -274,7 +386,7 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
                     {selectedFile ? selectedFile.name : 'Click to select visitor count CSV file'}
                   </span>
                   <span className="text-[10px] text-slate-400 block">
-                    {selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB` : 'Formats supported: .csv'}
+                    {selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB` : 'Formats supported: .csv (max 5 MB)'}
                   </span>
                 </label>
               </div>
@@ -291,6 +403,25 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
           </div>
         </div>
 
+        {/* MOST SELECTED DESTINATIONS */}
+        {stats && (
+          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-3">
+            <h3 className="text-base font-bold text-slate-900">Most Selected Destinations (Saved Itineraries)</h3>
+            {stats.most_visited_destinations.length === 0 ? (
+              <p className="text-xs text-slate-400">No saved itineraries yet. Destination popularity will appear automatically once users save trips.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                {stats.most_visited_destinations.map(item => (
+                  <div key={item.destination_id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
+                    <span className="font-semibold text-slate-800 truncate">{item.destination_name}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-bold">{item.selection_count}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* SYSTEM STATUS MONITOR */}
         {stats?.system_health && (
           <div className="bg-slate-900 text-white p-6 rounded-3xl border border-slate-800 space-y-3">
@@ -302,7 +433,7 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
               {Object.entries(stats.system_health).map(([svc, status]) => (
                 <div key={svc} className="bg-slate-800/80 p-3 rounded-xl border border-slate-700/60">
                   <span className="text-slate-400 block text-[10px] uppercase font-bold">{svc}</span>
-                  <span className="font-semibold text-emerald-400 truncate block mt-0.5">{status}</span>
+                  <span className="font-semibold text-emerald-400 truncate block mt-0.5" title={status}>{status}</span>
                 </div>
               ))}
             </div>
@@ -311,11 +442,17 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
 
         {/* DESTINATION MANAGEMENT TABLE */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <MapPin size={18} className="text-teal-700" />
               <span>Destinations Management ({destinations.length})</span>
             </h3>
+            <button
+              onClick={openCreateModal}
+              className="py-2 px-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors self-start sm:self-auto"
+            >
+              <Plus size={14} /> Add Destination
+            </button>
           </div>
 
           <div className="overflow-x-auto">
@@ -340,10 +477,17 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
                     </td>
                     <td className="py-3 px-3 text-slate-500">{d.locality}</td>
                     <td className="py-3 px-3 font-mono text-slate-500 text-[11px]">{d.latitude}, {d.longitude}</td>
-                    <td className="py-3 px-3">
+                    <td className="py-3 px-3 flex items-center gap-1">
+                      <button
+                        onClick={() => openEditModal(d)}
+                        className="p-1.5 rounded-lg text-teal-600 hover:bg-teal-50 transition-colors"
+                        title="Edit Destination"
+                      >
+                        <Pencil size={14} />
+                      </button>
                       <button
                         onClick={() => handleDeleteDest(d.id)}
-                        className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors"
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors"
                         title="Delete Destination"
                       >
                         <Trash2 size={15} />
@@ -356,6 +500,190 @@ export const AdminDashboardPage: React.FC<{ setActiveTab: (t: string) => void }>
           </div>
         </div>
       </div>
+
+      {/* CREATE / EDIT DESTINATION MODAL */}
+      {destModalOpen && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setDestModalOpen(false); }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+        >
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">
+                {editingId ? `Edit Destination: ${editingId}` : 'Add New Nashik Destination'}
+              </h3>
+              <button onClick={() => setDestModalOpen(false)} className="p-1 rounded-full text-slate-400 hover:bg-slate-100">
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDestination} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Slug ID (lowercase, hyphens)</label>
+                  <input
+                    required
+                    disabled={Boolean(editingId)}
+                    value={formData.id}
+                    onChange={(e) => setFormData({ ...formData, id: e.target.value })}
+                    placeholder="e.g. navshya-ganpati"
+                    pattern="^[a-z0-9][a-z0-9_-]*$"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Destination Name</label>
+                  <input
+                    required
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    placeholder="e.g. Navshya Ganpati Temple"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Category</label>
+                  <select
+                    value={formData.category}
+                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                  >
+                    {['Religious', 'Nature', 'Heritage', 'Adventure', 'Culture'].map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Locality</label>
+                  <input
+                    required
+                    value={formData.locality}
+                    onChange={(e) => setFormData({ ...formData, locality: e.target.value })}
+                    placeholder="e.g. Gangapur Road"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Latitude</label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    min={-90}
+                    max={90}
+                    value={formData.latitude}
+                    onChange={(e) => setFormData({ ...formData, latitude: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Longitude</label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    min={-180}
+                    max={180}
+                    value={formData.longitude}
+                    onChange={(e) => setFormData({ ...formData, longitude: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Address</label>
+                <input
+                  required
+                  value={formData.address}
+                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Description</label>
+                <textarea
+                  required
+                  minLength={5}
+                  rows={3}
+                  value={formData.description}
+                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Opening Hours</label>
+                  <input
+                    value={formData.opening_hours}
+                    onChange={(e) => setFormData({ ...formData, opening_hours: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Entry Fee</label>
+                  <input
+                    value={formData.entry_fee}
+                    onChange={(e) => setFormData({ ...formData, entry_fee: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Duration (mins)</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={720}
+                    value={formData.estimated_visit_duration_mins}
+                    onChange={(e) => setFormData({ ...formData, estimated_visit_duration_mins: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Image URL (optional)</label>
+                  <input
+                    value={formData.image_url || ''}
+                    onChange={(e) => setFormData({ ...formData, image_url: e.target.value })}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Tags (comma-separated)</label>
+                  <input
+                    value={tagsText}
+                    onChange={(e) => setTagsText(e.target.value)}
+                    placeholder="Temple, River, Heritage"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 flex justify-end gap-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setDestModalOpen(false)}
+                  className="py-2 px-4 rounded-xl bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingDest}
+                  className="py-2 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {savingDest ? 'Saving...' : (editingId ? 'Save Changes' : 'Create Destination')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
